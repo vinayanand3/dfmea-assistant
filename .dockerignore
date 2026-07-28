@@ -1,0 +1,13 @@
+.git
+.env
+.env.*
+!.env.example
+.venv
+.pytest_cache
+.streamlit/secrets.toml
+**/__pycache__
+**/*.pyc
+.DS_Store
+data/vector_store
+data/uploaded_docs
+output
