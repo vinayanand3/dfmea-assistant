@@ -959,8 +959,8 @@ def run_gemini_test_relevance_review() -> None:
         api_key = ""
 
 
-def clear_gemini_test_relevance_session() -> None:
-    """Remove the session-only key and all review-only Gemini state."""
+def clear_agent_review_session() -> None:
+    """Remove all session-only provider and human-review state."""
     st.session_state.gemini_api_key = ""
     st.session_state.gemini_test_relevance_opt_in = False
     st.session_state.gemini_test_relevance_result = None
@@ -970,6 +970,11 @@ def clear_gemini_test_relevance_session() -> None:
     st.session_state.agent_review_packets = []
     st.session_state.agent_review_decisions = []
     st.session_state.active_agent_review_packet_id = ""
+
+
+def clear_gemini_test_relevance_session() -> None:
+    """Backward-compatible callback for the shared session clear action."""
+    clear_agent_review_session()
 
 
 def render_gemini_test_relevance_controls() -> None:
@@ -1040,47 +1045,42 @@ def render_gemini_test_relevance_controls() -> None:
     )
 
 
-def render_agent_review() -> None:
-    """Render neutral, session-only human governance controls."""
-    st.subheader("Agent Review")
-    st.caption(
-        "Review-only proposals are never applied to DFMEA, DVP&R, "
-        "traceability, gaps, or exports. This session history is not a "
-        "durable or authenticated audit record."
-    )
-    packets = list(st.session_state.get("agent_review_packets", []))
-    decisions = list(st.session_state.get("agent_review_decisions", []))
-    if not packets:
-        st.info(
-            "No review packet is available. Generate a valid Gemini Test "
-            "Relevance proposal from the sidebar first."
+def review_packet_label(packet: Any) -> str:
+    """Return a neutral selector label for either supported packet type."""
+    if packet.proposal_type == "risk_rationale":
+        return (
+            f"{packet.packet_id} | Risk rationale | "
+            f"{packet.failure_mode}"
         )
-        return
-
-    packet_by_id = {packet.packet_id: packet for packet in packets}
-    active_id = st.session_state.get("active_agent_review_packet_id", "")
-    if active_id not in packet_by_id:
-        active_id = packets[-1].packet_id
-    packet_id = st.selectbox(
-        "Review packet",
-        options=list(packet_by_id),
-        index=list(packet_by_id).index(active_id),
-        format_func=lambda value: (
-            f"{value} | {packet_by_id[value].source_test_id} | "
-            f"{packet_by_id[value].gap_id}"
-        ),
-        key="active_agent_review_packet_id",
-    )
-    packet = packet_by_id[packet_id]
-    existing = next(
-        (
-            decision
-            for decision in decisions
-            if decision.packet_id == packet.packet_id
-        ),
-        None,
+    return (
+        f"{packet.packet_id} | Test relevance | "
+        f"{packet.source_test_id} | {packet.gap_id}"
     )
 
+
+def render_review_evidence(packet: Any) -> None:
+    """Render the exact source snapshots bound into a review packet."""
+    for evidence in packet.evidence:
+        with st.expander(
+            f"Source evidence: {evidence.file_name or evidence.chunk_id}"
+        ):
+            source = pd.DataFrame(
+                [
+                    {
+                        "Chunk ID": evidence.chunk_id,
+                        "File": evidence.file_name,
+                        "Sheet": evidence.sheet_name,
+                        "Row": evidence.row_number,
+                        "Document Type": evidence.document_type,
+                    }
+                ]
+            )
+            st.dataframe(source, width="stretch", hide_index=True)
+            st.code(evidence.chunk_text, language="text", wrap_lines=True)
+
+
+def render_test_relevance_review_packet(packet: Any) -> None:
+    """Render one citation-valid Test Relevance packet neutrally."""
     st.markdown("### Test Relevance proposal")
     st.warning("AI proposal for engineer review. Not applied.")
     details = pd.DataFrame(
@@ -1104,24 +1104,83 @@ def render_agent_review() -> None:
         "Final citation validation: valid. "
         f"Source chunks: {', '.join(packet.source_chunk_ids)}"
     )
+    render_review_evidence(packet)
 
-    for evidence in packet.evidence:
-        with st.expander(
-            f"Source evidence: {evidence.file_name or evidence.chunk_id}"
-        ):
-            source = pd.DataFrame(
-                [
-                    {
-                        "Chunk ID": evidence.chunk_id,
-                        "File": evidence.file_name,
-                        "Sheet": evidence.sheet_name,
-                        "Row": evidence.row_number,
-                        "Document Type": evidence.document_type,
-                    }
-                ]
-            )
-            st.dataframe(source, width="stretch", hide_index=True)
-            st.code(evidence.chunk_text, language="text", wrap_lines=True)
+
+def render_risk_review_packet(packet: Any) -> None:
+    """Render one two-gate, citation-valid Risk Review packet neutrally."""
+    st.markdown("### Risk Review proposal")
+    st.warning(
+        "Review-only risk rationale. Not applied to DFMEA, risk ratings, "
+        "actions, or exports."
+    )
+    details = pd.DataFrame(
+        [
+            {
+                "Triage Proposal ID": packet.triage_proposal_id,
+                "Rationale ID": packet.rationale_id,
+                "Failure Mode": packet.failure_mode,
+                "Provider": packet.provider,
+                "Model": packet.model,
+            }
+        ]
+    )
+    st.dataframe(details, width="stretch", hide_index=True)
+    st.markdown("**Evidence Triage candidate**")
+    st.write(packet.failure_mode)
+    st.caption(packet.triage_reason)
+    st.markdown("**Bounded review-only rationale**")
+    st.write(packet.rationale)
+    st.success(
+        "Evidence Triage citation: valid | Risk Rationale citation: valid. "
+        f"Source chunks: {', '.join(packet.source_chunk_ids)}"
+    )
+    render_review_evidence(packet)
+
+
+def render_agent_review() -> None:
+    """Render neutral, session-only human governance controls."""
+    st.subheader("Agent Review")
+    st.caption(
+        "Review-only proposals are never applied to DFMEA, DVP&R, "
+        "traceability, gaps, or exports. This session history is not a "
+        "durable or authenticated audit record."
+    )
+    packets = list(st.session_state.get("agent_review_packets", []))
+    decisions = list(st.session_state.get("agent_review_decisions", []))
+    if not packets:
+        st.info(
+            "No citation-valid review packet is available. Test Relevance "
+            "packets can be generated from the sidebar. Risk Review packets "
+            "require a separately injected Risk Rationale generator."
+        )
+        return
+
+    packet_by_id = {packet.packet_id: packet for packet in packets}
+    active_id = st.session_state.get("active_agent_review_packet_id", "")
+    if active_id not in packet_by_id:
+        active_id = packets[-1].packet_id
+    packet_id = st.selectbox(
+        "Review packet",
+        options=list(packet_by_id),
+        index=list(packet_by_id).index(active_id),
+        format_func=lambda value: review_packet_label(packet_by_id[value]),
+        key="active_agent_review_packet_id",
+    )
+    packet = packet_by_id[packet_id]
+    existing = next(
+        (
+            decision
+            for decision in decisions
+            if decision.packet_id == packet.packet_id
+        ),
+        None,
+    )
+
+    if packet.proposal_type == "risk_rationale":
+        render_risk_review_packet(packet)
+    else:
+        render_test_relevance_review_packet(packet)
 
     if existing is not None:
         st.markdown("### Recorded session decision")
@@ -1212,7 +1271,7 @@ def render_agent_review() -> None:
     st.divider()
     st.button(
         "Clear session key and review history",
-        on_click=clear_gemini_test_relevance_session,
+        on_click=clear_agent_review_session,
     )
 
 

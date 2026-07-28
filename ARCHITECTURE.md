@@ -137,18 +137,30 @@ applied to DVP&R, traceability, gaps, or exports.
 
 ## Session-only human review
 
-The first human review loop begins only after the graph finishes and the final
-Test Relevance citation is valid. `orchestration/review.py` creates an
-immutable composite packet containing the parent test consideration, the
-review-only explanation, exact citation-validation fields, and exact cited
-DVP&R evidence. A SHA-256 fingerprint binds the packet to those snapshots.
+The human review loop begins only after the graph finishes and the applicable
+citation gates are valid. `orchestration/review.py` creates immutable
+composite packets for two proposal types:
 
-The Agent Review tab presents the packet neutrally and lets an engineer record
-one of three session decisions: Accept for follow-up, Reject proposal, or
-Defer review. A validated reason code is required, notes are limited to 500
+- Test Relevance combines the parent test consideration, review-only
+  explanation, final citation fields, and exact cited DVP&R evidence.
+- Risk Review combines the deterministic Evidence Triage candidate, bounded
+  Risk Rationale, both parent and final citation fields, and exact cited DFMEA
+  evidence.
+
+The Risk Review builder fails closed unless the rationale points to the exact
+triage parent, both validations are `valid`, both validated source-ID lists
+match the proposals and one another, neither validation rejects a source, and
+every cited DFMEA chunk is still present in the read-only Research results.
+A SHA-256 fingerprint binds each packet to its captured proposal, citation,
+provider label, model label, and whitelisted evidence snapshot.
+
+The Agent Review tab presents either packet type neutrally and lets an engineer
+record one of three session decisions: Accept for follow-up, Reject proposal,
+or Defer review. A validated reason code is required, notes are limited to 500
 characters, and each packet can receive only one append-only decision event.
 Accept means only that further engineering review is warranted. It does not
-approve a test, close a gap, or apply content.
+approve a test, insert a failure mode, change a risk rating or action, close a
+gap, or apply content.
 
 Packets and decisions exist only in Streamlit session memory. They are not
 written to files, logs, caches, databases, workbook exports, or Markdown
@@ -160,6 +172,12 @@ The graph has no human-interrupt node, checkpoint, resume path, or decision
 route. Human governance state remains post-graph and cannot trigger another
 agent call or modify DFMEA, DVP&R, traceability, gaps, or exports. This session
 ledger is a teaching aid, not a durable enterprise audit record.
+
+The application does not inject a live Risk Rationale generator. Risk Review
+packets are therefore available only when an already-approved caller supplies
+that dependency and both citation gates pass. The UI and packet contracts are
+tested with an injected fake; adding a live provider requires a separate
+feature flag, consent, privacy review, and implementation milestone.
 
 Optional LLM enrichment operates behind additional controls:
 

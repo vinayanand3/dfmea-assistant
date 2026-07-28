@@ -153,6 +153,18 @@ decisions are session-only, are not authenticated approvals, and never change
 or enter the generated engineering artifacts or exports. Clearing the session
 review removes the in-memory key, proposal, packets, and decisions.
 
+The same Agent Review tab also supports an immutable **Risk Review** packet
+when an approved caller injects the bounded Risk Rationale generator. That
+packet combines the Evidence Triage candidate, short rationale, both valid
+citation gates, and the exact cited historical DFMEA evidence. It is rejected
+if the parent linkage, source IDs, validation results, or evidence snapshots do
+not match exactly. Accept still means only follow-up review; it never inserts a
+failure mode or changes DFMEA ratings, actions, exports, or release status.
+
+No live Risk Rationale provider is configured in the application. This
+interface is tested with an injected fake and remains unavailable to end users
+until a separate provider, feature-flag, and consent milestone is approved.
+
 ## Repository guide
 
 | Path | Purpose |
