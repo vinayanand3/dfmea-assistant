@@ -13,8 +13,15 @@ from .gemini_test_relevance import (
     GeminiTestRelevanceGenerator,
     build_gemini_test_relevance_prompt,
 )
+from .gemini_risk_rationale import (
+    GEMINI_RISK_MAX_OUTPUT_TOKENS,
+    GeminiRiskRationaleGenerator,
+    build_gemini_risk_rationale_prompt,
+)
 from .provider_config import (
+    GEMINI_RISK_RATIONALE_MODEL,
     GEMINI_TEST_RELEVANCE_MODEL,
+    gemini_risk_rationale_enabled,
     gemini_test_relevance_enabled,
 )
 from .review import (
@@ -68,7 +75,10 @@ from .test_relevance import (
     build_test_relevance_request,
     make_test_relevance_node,
 )
-from .runtime import make_session_gemini_test_relevance_generator
+from .runtime import (
+    make_session_gemini_risk_rationale_generator,
+    make_session_gemini_test_relevance_generator,
+)
 from .workflow import (
     analyze_coverage,
     build_engineering_workflow,
@@ -85,8 +95,11 @@ __all__ = [
     "FORBIDDEN_CLOSURE_PHRASES",
     "GEMINI_MAX_OUTPUT_TOKENS",
     "GEMINI_RETRY_ATTEMPTS",
+    "GEMINI_RISK_MAX_OUTPUT_TOKENS",
+    "GEMINI_RISK_RATIONALE_MODEL",
     "GEMINI_TEST_RELEVANCE_MODEL",
     "GEMINI_TIMEOUT_MS",
+    "GeminiRiskRationaleGenerator",
     "GeminiTestRelevanceGenerator",
     "MAX_RATIONALE_WORDS",
     "MAX_REVIEW_NOTE_CHARS",
@@ -112,6 +125,7 @@ __all__ = [
     "build_risk_review_packet",
     "build_test_relevance_request",
     "build_engineering_workflow",
+    "build_gemini_risk_rationale_prompt",
     "build_gemini_test_relevance_prompt",
     "build_test_relevance_review_packet",
     "cited_evidence",
@@ -122,6 +136,7 @@ __all__ = [
     "make_research_node",
     "make_citation_validation_node",
     "make_risk_rationale_node",
+    "make_session_gemini_risk_rationale_generator",
     "make_session_gemini_test_relevance_generator",
     "make_test_relevance_node",
     "normalize_failure_mode",
@@ -131,5 +146,6 @@ __all__ = [
     "select_test_coverage_consideration",
     "validate_citation_candidates",
     "validate_citations",
+    "gemini_risk_rationale_enabled",
     "gemini_test_relevance_enabled",
 ]

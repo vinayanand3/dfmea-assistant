@@ -762,6 +762,18 @@ def init_state() -> None:
     st.session_state.setdefault("gemini_test_relevance_status", "")
     st.session_state.setdefault("gemini_test_relevance_reason", "")
     st.session_state.setdefault("gemini_test_relevance_citation_status", "")
+    st.session_state.setdefault("gemini_risk_rationale_opt_in", False)
+    st.session_state.setdefault("gemini_risk_rationale_result", None)
+    st.session_state.setdefault("gemini_risk_rationale_status", "")
+    st.session_state.setdefault("gemini_risk_rationale_reason", "")
+    st.session_state.setdefault(
+        "gemini_risk_triage_citation_status",
+        "",
+    )
+    st.session_state.setdefault(
+        "gemini_risk_rationale_citation_status",
+        "",
+    )
     st.session_state.setdefault("agent_review_packets", [])
     st.session_state.setdefault("agent_review_decisions", [])
     st.session_state.setdefault("active_agent_review_packet_id", "")
@@ -839,6 +851,11 @@ def generate_all() -> None:
     st.session_state.gemini_test_relevance_status = ""
     st.session_state.gemini_test_relevance_reason = ""
     st.session_state.gemini_test_relevance_citation_status = ""
+    st.session_state.gemini_risk_rationale_result = None
+    st.session_state.gemini_risk_rationale_status = ""
+    st.session_state.gemini_risk_rationale_reason = ""
+    st.session_state.gemini_risk_triage_citation_status = ""
+    st.session_state.gemini_risk_rationale_citation_status = ""
 
 
 def gemini_test_relevance_ui_enabled() -> bool:
@@ -851,6 +868,21 @@ def gemini_test_relevance_ui_enabled() -> bool:
     else:
         value = os.environ.get(
             "AGENTIC_TEST_RELEVANCE_GEMINI_ENABLED",
+            "",
+        )
+    return value.strip().casefold() in {"1", "true", "yes"}
+
+
+def gemini_risk_rationale_ui_enabled() -> bool:
+    """Check the separate risk operator gate without provider imports."""
+    if not RAG_IMPORT_ERROR:
+        value = rag_config.env(
+            "AGENTIC_RISK_RATIONALE_GEMINI_ENABLED",
+            "",
+        )
+    else:
+        value = os.environ.get(
+            "AGENTIC_RISK_RATIONALE_GEMINI_ENABLED",
             "",
         )
     return value.strip().casefold() in {"1", "true", "yes"}
@@ -959,6 +991,115 @@ def run_gemini_test_relevance_review() -> None:
         api_key = ""
 
 
+def run_gemini_risk_rationale_review() -> None:
+    """Run one isolated Risk Rationale call after separate explicit consent."""
+    st.session_state.gemini_risk_rationale_result = None
+    st.session_state.gemini_risk_rationale_status = ""
+    st.session_state.gemini_risk_rationale_reason = ""
+    st.session_state.gemini_risk_triage_citation_status = ""
+    st.session_state.gemini_risk_rationale_citation_status = ""
+
+    if not gemini_risk_rationale_ui_enabled():
+        st.session_state.gemini_risk_rationale_reason = (
+            "Gemini Risk Rationale is disabled by the operator."
+        )
+        return
+    if not st.session_state.get("gemini_risk_rationale_opt_in"):
+        st.session_state.gemini_risk_rationale_reason = (
+            "Explicit Risk Rationale data-sharing consent is required."
+        )
+        return
+    api_key = str(st.session_state.get("gemini_api_key", "")).strip()
+    if not api_key:
+        st.session_state.gemini_risk_rationale_reason = (
+            "Enter a Gemini API key in the masked field."
+        )
+        return
+    if RAG_IMPORT_ERROR:
+        st.session_state.gemini_risk_rationale_reason = (
+            "The local RAG layer is unavailable."
+        )
+        return
+
+    try:
+        from orchestration.provider_config import (
+            GEMINI_RISK_RATIONALE_MODEL,
+        )
+        from orchestration.review import build_risk_review_packet
+        from orchestration.runtime import (
+            make_session_gemini_risk_rationale_generator,
+        )
+        from orchestration.workflow import run_engineering_workflow
+
+        generator = make_session_gemini_risk_rationale_generator(api_key)
+        if generator is None:
+            st.session_state.gemini_risk_rationale_reason = (
+                "Gemini Risk Rationale is not configured."
+            )
+            return
+        result = run_engineering_workflow(
+            component_inputs(),
+            get_rag_store(),
+            generation_settings(),
+            rationale_generator=generator,
+        )
+        st.session_state.gemini_risk_rationale_result = result.get(
+            "risk_rationale_proposal"
+        )
+        st.session_state.gemini_risk_rationale_status = result.get(
+            "risk_rationale_status",
+            "",
+        )
+        st.session_state.gemini_risk_rationale_reason = result.get(
+            "risk_rationale_reason",
+            "",
+        )
+        triage = result.get("specialist_proposal")
+        proposal = result.get("risk_rationale_proposal")
+        if triage is not None and proposal is not None:
+            validations = {
+                str(item.get("citation_id", "")): item
+                for item in result.get("citation_validations", [])
+            }
+            triage_validation = validations.get(
+                str(triage.get("proposal_id", ""))
+            )
+            rationale_validation = validations.get(
+                str(proposal.get("rationale_id", ""))
+            )
+            st.session_state.gemini_risk_triage_citation_status = (
+                str(triage_validation.get("status", ""))
+                if triage_validation is not None
+                else ""
+            )
+            st.session_state.gemini_risk_rationale_citation_status = (
+                str(rationale_validation.get("status", ""))
+                if rationale_validation is not None
+                else ""
+            )
+            packet = build_risk_review_packet(
+                result,
+                provider="Google Gemini",
+                model=GEMINI_RISK_RATIONALE_MODEL,
+            )
+            if packet is not None:
+                st.session_state.agent_review_packets = [
+                    *st.session_state.get("agent_review_packets", []),
+                    packet,
+                ]
+                st.session_state.active_agent_review_packet_id = (
+                    packet.packet_id
+                )
+    except Exception:
+        st.session_state.gemini_risk_rationale_result = None
+        st.session_state.gemini_risk_rationale_status = "abstained"
+        st.session_state.gemini_risk_rationale_reason = (
+            "Gemini Risk Rationale could not run. No proposal was created."
+        )
+    finally:
+        api_key = ""
+
+
 def clear_agent_review_session() -> None:
     """Remove all session-only provider and human-review state."""
     st.session_state.gemini_api_key = ""
@@ -967,6 +1108,12 @@ def clear_agent_review_session() -> None:
     st.session_state.gemini_test_relevance_status = ""
     st.session_state.gemini_test_relevance_reason = ""
     st.session_state.gemini_test_relevance_citation_status = ""
+    st.session_state.gemini_risk_rationale_opt_in = False
+    st.session_state.gemini_risk_rationale_result = None
+    st.session_state.gemini_risk_rationale_status = ""
+    st.session_state.gemini_risk_rationale_reason = ""
+    st.session_state.gemini_risk_triage_citation_status = ""
+    st.session_state.gemini_risk_rationale_citation_status = ""
     st.session_state.agent_review_packets = []
     st.session_state.agent_review_decisions = []
     st.session_state.active_agent_review_packet_id = ""
@@ -978,13 +1125,15 @@ def clear_gemini_test_relevance_session() -> None:
 
 
 def render_gemini_test_relevance_controls() -> None:
-    """Render the explicit, session-only live-call controls."""
+    """Render two separately gated controls sharing one session-only key."""
     st.divider()
-    st.markdown("**Gemini Test Relevance (review only)**")
-    if not gemini_test_relevance_ui_enabled():
+    st.markdown("**Gemini bounded reviews**")
+    test_enabled = gemini_test_relevance_ui_enabled()
+    risk_enabled = gemini_risk_rationale_ui_enabled()
+    if not test_enabled and not risk_enabled:
         st.caption(
-            "Disabled by default. An operator must set "
-            "AGENTIC_TEST_RELEVANCE_GEMINI_ENABLED=1."
+            "Disabled by default. An operator must enable at least one "
+            "bounded Gemini specialist."
         )
         return
 
@@ -998,45 +1147,109 @@ def render_gemini_test_relevance_controls() -> None:
         key="gemini_api_key",
         help="Used only for the dedicated live call in this session.",
     )
-    st.checkbox(
-        (
-            "I opt in to send the bounded component fields and one cited "
-            "historical DVP&R record to Google Gemini."
-        ),
-        key="gemini_test_relevance_opt_in",
-    )
-    ready = (
-        bool(str(st.session_state.get("gemini_api_key", "")).strip())
-        and bool(st.session_state.get("gemini_test_relevance_opt_in"))
-        and bool(st.session_state.get("last_generated"))
-        and not RAG_IMPORT_ERROR
-    )
-    if st.button(
-        "Generate review-only relevance",
-        disabled=not ready,
-        help=(
-            "Makes one bounded Gemini request. It cannot change DVP&R, "
-            "traceability, gaps, or exports."
-        ),
-        width="stretch",
-    ):
-        with st.spinner("Requesting one bounded Gemini review..."):
-            run_gemini_test_relevance_review()
+
+    st.markdown("**Test Relevance (review only)**")
+    if test_enabled:
+        st.checkbox(
+            (
+                "I opt in to send the bounded component fields and one cited "
+                "historical DVP&R record to Google Gemini."
+            ),
+            key="gemini_test_relevance_opt_in",
+        )
+        test_ready = (
+            bool(str(st.session_state.get("gemini_api_key", "")).strip())
+            and bool(st.session_state.get("gemini_test_relevance_opt_in"))
+            and bool(st.session_state.get("last_generated"))
+            and not RAG_IMPORT_ERROR
+        )
+        if st.button(
+            "Generate review-only relevance",
+            disabled=not test_ready,
+            help=(
+                "Makes one bounded Gemini request. It cannot change DVP&R, "
+                "traceability, gaps, or exports."
+            ),
+            width="stretch",
+        ):
+            with st.spinner("Requesting one bounded Gemini review..."):
+                run_gemini_test_relevance_review()
+
+        test_proposal = st.session_state.get(
+            "gemini_test_relevance_result"
+        )
+        if test_proposal:
+            citation_status = st.session_state.get(
+                "gemini_test_relevance_citation_status"
+            ) or "unknown"
+            st.success(str(test_proposal.get("explanation", "")))
+            st.caption(
+                "Review status: proposed | Citation validation: "
+                f"{citation_status} | Not applied to engineering artifacts."
+            )
+        elif reason := st.session_state.get(
+            "gemini_test_relevance_reason"
+        ):
+            st.info(f"No Test Relevance proposal: {reason}")
+    else:
+        st.caption(
+            "Disabled. Set AGENTIC_TEST_RELEVANCE_GEMINI_ENABLED=1."
+        )
+
+    st.markdown("**Risk Rationale (review only)**")
+    if risk_enabled:
+        st.checkbox(
+            (
+                "I separately opt in to send five bounded component fields "
+                "and one cited historical DFMEA record to Google Gemini."
+            ),
+            key="gemini_risk_rationale_opt_in",
+        )
+        risk_ready = (
+            bool(str(st.session_state.get("gemini_api_key", "")).strip())
+            and bool(st.session_state.get("gemini_risk_rationale_opt_in"))
+            and bool(st.session_state.get("last_generated"))
+            and not RAG_IMPORT_ERROR
+        )
+        if st.button(
+            "Generate Risk Review packet",
+            disabled=not risk_ready,
+            help=(
+                "Makes one bounded Gemini request. It cannot insert a "
+                "failure mode or change DFMEA ratings, actions, or exports."
+            ),
+            width="stretch",
+        ):
+            with st.spinner("Requesting one bounded risk rationale..."):
+                run_gemini_risk_rationale_review()
+
+        risk_proposal = st.session_state.get(
+            "gemini_risk_rationale_result"
+        )
+        if risk_proposal:
+            triage_status = st.session_state.get(
+                "gemini_risk_triage_citation_status"
+            ) or "unknown"
+            rationale_status = st.session_state.get(
+                "gemini_risk_rationale_citation_status"
+            ) or "unknown"
+            st.success(str(risk_proposal.get("rationale", "")))
+            st.caption(
+                f"Triage citation: {triage_status} | "
+                f"Rationale citation: {rationale_status} | "
+                "Not applied to DFMEA."
+            )
+        elif reason := st.session_state.get(
+            "gemini_risk_rationale_reason"
+        ):
+            st.info(f"No Risk Review proposal: {reason}")
+    else:
+        st.caption(
+            "Disabled. Set AGENTIC_RISK_RATIONALE_GEMINI_ENABLED=1."
+        )
 
     if not st.session_state.get("last_generated"):
         st.caption("Generate deterministic drafts before requesting a review.")
-    proposal = st.session_state.get("gemini_test_relevance_result")
-    if proposal:
-        citation_status = st.session_state.get(
-            "gemini_test_relevance_citation_status"
-        ) or "unknown"
-        st.success(str(proposal.get("explanation", "")))
-        st.caption(
-            "Review status: proposed | Citation validation: "
-            f"{citation_status} | Not applied to engineering artifacts."
-        )
-    elif reason := st.session_state.get("gemini_test_relevance_reason"):
-        st.info(f"No proposal: {reason}")
 
     st.button(
         "Clear Gemini key and review",

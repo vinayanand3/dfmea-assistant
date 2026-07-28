@@ -99,11 +99,12 @@ or apply its proposal to the DFMEA. The gate confirms that a chunk was
 retrieved in this run; it does not claim that the chunk semantically proves an
 engineering recommendation. Deterministic generation remains baseline-equivalent.
 
-The risk rationale specialist is the first LLM-shaped seam, but no live provider
-is configured or required. With no injected generator, an invalid parent
-citation, an exception, empty output, or output above the word limit, the node
-abstains and deterministic processing continues. It makes one call at most,
-does not retry, and never applies rationale text to DFMEA or DVP&R artifacts.
+The risk rationale specialist is the first LLM-shaped seam, but no live
+provider is required for the default path. With no injected generator, an
+invalid parent citation, an exception, empty output, or output above the word
+limit, the node abstains and deterministic processing continues. It makes one
+call at most, does not retry, and never applies rationale text to DFMEA or
+DVP&R artifacts.
 
 The test coverage specialist is deterministic and offline. It does not use an
 LLM, perform semantic matching, create a test method, or change DVP&R,
@@ -119,21 +120,27 @@ node abstains. It makes one call at most, does not retry, and never changes
 DVP&R, traceability, gaps, or coverage status. Its output remains an
 unapproved proposal for engineer review.
 
-An optional Gemini adapter can be installed separately with
-`requirements-agentic-gemini.txt`. It remains disabled unless the operator sets
-`AGENTIC_TEST_RELEVANCE_GEMINI_ENABLED=1`. Even then, a user must enter a
-Gemini API key in a password-masked Streamlit field, explicitly opt in to the
-bounded data transfer, and press the dedicated review button. The key exists
-only in that Streamlit session and is never included in files, caches, logs,
-exports, prompts, or generated artifacts.
+Optional Gemini adapters can be installed separately with
+`requirements-agentic-gemini.txt`. Test Relevance and Risk Rationale have
+independent default-off operator flags:
+`AGENTIC_TEST_RELEVANCE_GEMINI_ENABLED` and
+`AGENTIC_RISK_RATIONALE_GEMINI_ENABLED`. Enabling one does not enable the
+other. A user enters one Gemini API key in a password-masked Streamlit field,
+but must accept a separate, capability-specific data-transfer consent and
+press a separate button for each call. The key exists only in that Streamlit
+session and is never included in files, caches, logs, exports, prompts,
+packets, decisions, or generated artifacts.
 
-The Gemini adapter imports the SDK only when an opted-in live request begins.
-It sends one source-bound text request with one candidate, a 96-token output
-cap, a 10-second timeout, one total attempt, and no tools, streaming, file
-uploads, search grounding, or chat history. The existing node remains
-responsible for word limits, closure-language rejection, safe abstention,
-deterministic source IDs, and the final citation gate. Gemini output is never
-applied to DVP&R, traceability, gaps, or exports.
+Each Gemini adapter imports the SDK only when its opted-in request begins. Each
+sends one source-bound text request with one candidate, a 96-token output cap,
+a 10-second timeout, one total attempt, and no tools, streaming, file uploads,
+search grounding, or chat history. The Risk Rationale request contains only
+the validated parent proposal ID, failure mode, five allowed component fields,
+and the exact parent-cited DFMEA evidence with limited source metadata. Gemini
+returns text only. The deterministic node owns the rationale ID and source
+chunk IDs, enforces the 50-word limit, and passes those IDs through the final
+citation gate. Gemini output is never applied to DFMEA, DVP&R, traceability,
+gaps, or exports.
 
 ## Session-only human review
 
@@ -173,11 +180,12 @@ route. Human governance state remains post-graph and cannot trigger another
 agent call or modify DFMEA, DVP&R, traceability, gaps, or exports. This session
 ledger is a teaching aid, not a durable enterprise audit record.
 
-The application does not inject a live Risk Rationale generator. Risk Review
-packets are therefore available only when an already-approved caller supplies
-that dependency and both citation gates pass. The UI and packet contracts are
-tested with an injected fake; adding a live provider requires a separate
-feature flag, consent, privacy review, and implementation milestone.
+When the separate Risk Rationale flag, key, consent, and button are all
+present, the application injects one short-lived Gemini generator into one
+isolated graph invocation. Any missing gate or provider failure abstains
+without a packet. The Risk Review packet is created only after the existing
+pre-citation gate, deterministic source-ID assignment, post-citation gate, and
+independent two-gate packet validation all succeed.
 
 Optional LLM enrichment operates behind additional controls:
 
