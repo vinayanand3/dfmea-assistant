@@ -111,12 +111,55 @@ traceability, gap status, or coverage status. Its single consideration remains
 separate from every deterministic artifact for engineer review.
 
 The test relevance specialist is another provider-neutral, LLM-shaped seam.
-No live provider is configured or required. With no injected generator, an
+No live provider is configured or required for the default path. With no
+injected generator, an
 invalid parent citation, missing cited DVP&R evidence, an exception, non-text
 or empty output, output above 50 words, or prohibited closure language, the
 node abstains. It makes one call at most, does not retry, and never changes
 DVP&R, traceability, gaps, or coverage status. Its output remains an
 unapproved proposal for engineer review.
+
+An optional Gemini adapter can be installed separately with
+`requirements-agentic-gemini.txt`. It remains disabled unless the operator sets
+`AGENTIC_TEST_RELEVANCE_GEMINI_ENABLED=1`. Even then, a user must enter a
+Gemini API key in a password-masked Streamlit field, explicitly opt in to the
+bounded data transfer, and press the dedicated review button. The key exists
+only in that Streamlit session and is never included in files, caches, logs,
+exports, prompts, or generated artifacts.
+
+The Gemini adapter imports the SDK only when an opted-in live request begins.
+It sends one source-bound text request with one candidate, a 96-token output
+cap, a 10-second timeout, one total attempt, and no tools, streaming, file
+uploads, search grounding, or chat history. The existing node remains
+responsible for word limits, closure-language rejection, safe abstention,
+deterministic source IDs, and the final citation gate. Gemini output is never
+applied to DVP&R, traceability, gaps, or exports.
+
+## Session-only human review
+
+The first human review loop begins only after the graph finishes and the final
+Test Relevance citation is valid. `orchestration/review.py` creates an
+immutable composite packet containing the parent test consideration, the
+review-only explanation, exact citation-validation fields, and exact cited
+DVP&R evidence. A SHA-256 fingerprint binds the packet to those snapshots.
+
+The Agent Review tab presents the packet neutrally and lets an engineer record
+one of three session decisions: Accept for follow-up, Reject proposal, or
+Defer review. A validated reason code is required, notes are limited to 500
+characters, and each packet can receive only one append-only decision event.
+Accept means only that further engineering review is warranted. It does not
+approve a test, close a gap, or apply content.
+
+Packets and decisions exist only in Streamlit session memory. They are not
+written to files, logs, caches, databases, workbook exports, or Markdown
+reports. The reviewer display name is self-entered and explicitly
+unauthenticated. The UI provides a control that clears the Gemini key, current
+proposal, packets, and decision history together.
+
+The graph has no human-interrupt node, checkpoint, resume path, or decision
+route. Human governance state remains post-graph and cannot trigger another
+agent call or modify DFMEA, DVP&R, traceability, gaps, or exports. This session
+ledger is a teaching aid, not a durable enterprise audit record.
 
 Optional LLM enrichment operates behind additional controls:
 

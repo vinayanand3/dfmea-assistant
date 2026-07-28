@@ -1,0 +1,4 @@
+-r requirements-agentic.txt
+
+# Optional Gemini adapter for the bounded Test Relevance Specialist.
+google-genai>=2.14,<3

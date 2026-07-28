@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 from datetime import date
 from io import BytesIO
 from pathlib import Path
@@ -755,6 +756,15 @@ def init_state() -> None:
     st.session_state.setdefault("kb_upload_message", "")
     st.session_state.setdefault("kb_action_message", "")
     st.session_state.setdefault("last_generated", False)
+    st.session_state.setdefault("gemini_api_key", "")
+    st.session_state.setdefault("gemini_test_relevance_opt_in", False)
+    st.session_state.setdefault("gemini_test_relevance_result", None)
+    st.session_state.setdefault("gemini_test_relevance_status", "")
+    st.session_state.setdefault("gemini_test_relevance_reason", "")
+    st.session_state.setdefault("gemini_test_relevance_citation_status", "")
+    st.session_state.setdefault("agent_review_packets", [])
+    st.session_state.setdefault("agent_review_decisions", [])
+    st.session_state.setdefault("active_agent_review_packet_id", "")
     # Auto-seed the knowledge base so RAG works out of the box (incl. ephemeral HF Spaces).
     if not RAG_IMPORT_ERROR and not st.session_state.get("kb_seed_attempted"):
         st.session_state["kb_seed_attempted"] = True
@@ -825,6 +835,385 @@ def generate_all() -> None:
     st.session_state.gap_df = gap_df
     st.session_state.lessons_df = lessons_df
     st.session_state.last_generated = True
+    st.session_state.gemini_test_relevance_result = None
+    st.session_state.gemini_test_relevance_status = ""
+    st.session_state.gemini_test_relevance_reason = ""
+    st.session_state.gemini_test_relevance_citation_status = ""
+
+
+def gemini_test_relevance_ui_enabled() -> bool:
+    """Check the operator gate without importing optional agentic packages."""
+    if not RAG_IMPORT_ERROR:
+        value = rag_config.env(
+            "AGENTIC_TEST_RELEVANCE_GEMINI_ENABLED",
+            "",
+        )
+    else:
+        value = os.environ.get(
+            "AGENTIC_TEST_RELEVANCE_GEMINI_ENABLED",
+            "",
+        )
+    return value.strip().casefold() in {"1", "true", "yes"}
+
+
+def run_gemini_test_relevance_review() -> None:
+    """Run the isolated graph only after the user explicitly opts in."""
+    st.session_state.gemini_test_relevance_result = None
+    st.session_state.gemini_test_relevance_status = ""
+    st.session_state.gemini_test_relevance_reason = ""
+    st.session_state.gemini_test_relevance_citation_status = ""
+
+    if not gemini_test_relevance_ui_enabled():
+        st.session_state.gemini_test_relevance_reason = (
+            "Gemini Test Relevance is disabled by the operator."
+        )
+        return
+    if not st.session_state.get("gemini_test_relevance_opt_in"):
+        st.session_state.gemini_test_relevance_reason = (
+            "Explicit Gemini data-sharing consent is required."
+        )
+        return
+    api_key = str(st.session_state.get("gemini_api_key", "")).strip()
+    if not api_key:
+        st.session_state.gemini_test_relevance_reason = (
+            "Enter a Gemini API key in the masked field."
+        )
+        return
+    if RAG_IMPORT_ERROR:
+        st.session_state.gemini_test_relevance_reason = (
+            "The local RAG layer is unavailable."
+        )
+        return
+
+    try:
+        from orchestration.runtime import (
+            make_session_gemini_test_relevance_generator,
+        )
+        from orchestration.provider_config import (
+            GEMINI_TEST_RELEVANCE_MODEL,
+        )
+        from orchestration.review import (
+            build_test_relevance_review_packet,
+        )
+        from orchestration.workflow import run_engineering_workflow
+
+        generator = make_session_gemini_test_relevance_generator(api_key)
+        if generator is None:
+            st.session_state.gemini_test_relevance_reason = (
+                "Gemini Test Relevance is not configured."
+            )
+            return
+        result = run_engineering_workflow(
+            component_inputs(),
+            get_rag_store(),
+            generation_settings(),
+            test_relevance_generator=generator,
+        )
+        st.session_state.gemini_test_relevance_result = result.get(
+            "test_relevance_proposal"
+        )
+        st.session_state.gemini_test_relevance_status = result.get(
+            "test_relevance_status",
+            "",
+        )
+        st.session_state.gemini_test_relevance_reason = result.get(
+            "test_relevance_reason",
+            "",
+        )
+        proposal = result.get("test_relevance_proposal")
+        if proposal is not None:
+            validation = next(
+                (
+                    item
+                    for item in result.get("citation_validations", [])
+                    if item.get("citation_id")
+                    == proposal.get("relevance_id")
+                ),
+                None,
+            )
+            st.session_state.gemini_test_relevance_citation_status = (
+                str(validation.get("status", ""))
+                if validation is not None
+                else ""
+            )
+            packet = build_test_relevance_review_packet(
+                result,
+                provider="Google Gemini",
+                model=GEMINI_TEST_RELEVANCE_MODEL,
+            )
+            if packet is not None:
+                st.session_state.agent_review_packets = [
+                    *st.session_state.get("agent_review_packets", []),
+                    packet,
+                ]
+                st.session_state.active_agent_review_packet_id = (
+                    packet.packet_id
+                )
+    except Exception:
+        st.session_state.gemini_test_relevance_result = None
+        st.session_state.gemini_test_relevance_status = "abstained"
+        st.session_state.gemini_test_relevance_reason = (
+            "Gemini review could not run. No proposal was created."
+        )
+    finally:
+        api_key = ""
+
+
+def clear_gemini_test_relevance_session() -> None:
+    """Remove the session-only key and all review-only Gemini state."""
+    st.session_state.gemini_api_key = ""
+    st.session_state.gemini_test_relevance_opt_in = False
+    st.session_state.gemini_test_relevance_result = None
+    st.session_state.gemini_test_relevance_status = ""
+    st.session_state.gemini_test_relevance_reason = ""
+    st.session_state.gemini_test_relevance_citation_status = ""
+    st.session_state.agent_review_packets = []
+    st.session_state.agent_review_decisions = []
+    st.session_state.active_agent_review_packet_id = ""
+
+
+def render_gemini_test_relevance_controls() -> None:
+    """Render the explicit, session-only live-call controls."""
+    st.divider()
+    st.markdown("**Gemini Test Relevance (review only)**")
+    if not gemini_test_relevance_ui_enabled():
+        st.caption(
+            "Disabled by default. An operator must set "
+            "AGENTIC_TEST_RELEVANCE_GEMINI_ENABLED=1."
+        )
+        return
+
+    st.caption(
+        "Your key stays in this Streamlit session only. It is masked and is "
+        "not written to files, logs, exports, caches, or generated artifacts."
+    )
+    st.text_input(
+        "Gemini API key",
+        type="password",
+        key="gemini_api_key",
+        help="Used only for the dedicated live call in this session.",
+    )
+    st.checkbox(
+        (
+            "I opt in to send the bounded component fields and one cited "
+            "historical DVP&R record to Google Gemini."
+        ),
+        key="gemini_test_relevance_opt_in",
+    )
+    ready = (
+        bool(str(st.session_state.get("gemini_api_key", "")).strip())
+        and bool(st.session_state.get("gemini_test_relevance_opt_in"))
+        and bool(st.session_state.get("last_generated"))
+        and not RAG_IMPORT_ERROR
+    )
+    if st.button(
+        "Generate review-only relevance",
+        disabled=not ready,
+        help=(
+            "Makes one bounded Gemini request. It cannot change DVP&R, "
+            "traceability, gaps, or exports."
+        ),
+        width="stretch",
+    ):
+        with st.spinner("Requesting one bounded Gemini review..."):
+            run_gemini_test_relevance_review()
+
+    if not st.session_state.get("last_generated"):
+        st.caption("Generate deterministic drafts before requesting a review.")
+    proposal = st.session_state.get("gemini_test_relevance_result")
+    if proposal:
+        citation_status = st.session_state.get(
+            "gemini_test_relevance_citation_status"
+        ) or "unknown"
+        st.success(str(proposal.get("explanation", "")))
+        st.caption(
+            "Review status: proposed | Citation validation: "
+            f"{citation_status} | Not applied to engineering artifacts."
+        )
+    elif reason := st.session_state.get("gemini_test_relevance_reason"):
+        st.info(f"No proposal: {reason}")
+
+    st.button(
+        "Clear Gemini key and review",
+        on_click=clear_gemini_test_relevance_session,
+        width="stretch",
+    )
+
+
+def render_agent_review() -> None:
+    """Render neutral, session-only human governance controls."""
+    st.subheader("Agent Review")
+    st.caption(
+        "Review-only proposals are never applied to DFMEA, DVP&R, "
+        "traceability, gaps, or exports. This session history is not a "
+        "durable or authenticated audit record."
+    )
+    packets = list(st.session_state.get("agent_review_packets", []))
+    decisions = list(st.session_state.get("agent_review_decisions", []))
+    if not packets:
+        st.info(
+            "No review packet is available. Generate a valid Gemini Test "
+            "Relevance proposal from the sidebar first."
+        )
+        return
+
+    packet_by_id = {packet.packet_id: packet for packet in packets}
+    active_id = st.session_state.get("active_agent_review_packet_id", "")
+    if active_id not in packet_by_id:
+        active_id = packets[-1].packet_id
+    packet_id = st.selectbox(
+        "Review packet",
+        options=list(packet_by_id),
+        index=list(packet_by_id).index(active_id),
+        format_func=lambda value: (
+            f"{value} | {packet_by_id[value].source_test_id} | "
+            f"{packet_by_id[value].gap_id}"
+        ),
+        key="active_agent_review_packet_id",
+    )
+    packet = packet_by_id[packet_id]
+    existing = next(
+        (
+            decision
+            for decision in decisions
+            if decision.packet_id == packet.packet_id
+        ),
+        None,
+    )
+
+    st.markdown("### Test Relevance proposal")
+    st.warning("AI proposal for engineer review. Not applied.")
+    details = pd.DataFrame(
+        [
+            {
+                "Gap ID": packet.gap_id,
+                "Failure Mode ID": packet.failure_mode_id,
+                "Failure Mode": packet.failure_mode,
+                "Historical Test ID": packet.source_test_id,
+                "Provider": packet.provider,
+                "Model": packet.model,
+            }
+        ]
+    )
+    st.dataframe(details, width="stretch", hide_index=True)
+    st.markdown("**Parent consideration**")
+    st.write(packet.consideration)
+    st.markdown("**Review-only explanation**")
+    st.write(packet.explanation)
+    st.success(
+        "Final citation validation: valid. "
+        f"Source chunks: {', '.join(packet.source_chunk_ids)}"
+    )
+
+    for evidence in packet.evidence:
+        with st.expander(
+            f"Source evidence: {evidence.file_name or evidence.chunk_id}"
+        ):
+            source = pd.DataFrame(
+                [
+                    {
+                        "Chunk ID": evidence.chunk_id,
+                        "File": evidence.file_name,
+                        "Sheet": evidence.sheet_name,
+                        "Row": evidence.row_number,
+                        "Document Type": evidence.document_type,
+                    }
+                ]
+            )
+            st.dataframe(source, width="stretch", hide_index=True)
+            st.code(evidence.chunk_text, language="text", wrap_lines=True)
+
+    if existing is not None:
+        st.markdown("### Recorded session decision")
+        st.info(
+            f"{existing.decision.title()} | {existing.reason_code} | "
+            f"{existing.decided_at_utc}"
+        )
+        if existing.note:
+            st.write(existing.note)
+        st.caption(
+            "Reviewer display name is self-entered and not authenticated: "
+            f"{existing.reviewer_display_name or 'Not provided'}"
+        )
+    else:
+        st.markdown("### Record a session decision")
+        action_labels = {
+            "Accept for follow-up": "accept",
+            "Reject proposal": "reject",
+            "Defer review": "defer",
+        }
+        reason_labels = {
+            "accept": {
+                "Relevant for follow-up": "relevant_for_follow_up",
+                "Engineering review warranted": (
+                    "engineering_review_warranted"
+                ),
+            },
+            "reject": {
+                "Not applicable": "not_applicable",
+                "Insufficient evidence": "insufficient_evidence",
+                "Duplicate": "duplicate",
+                "Incorrect linkage": "incorrect_linkage",
+                "Other": "other",
+            },
+            "defer": {
+                "Needs more data": "needs_more_data",
+                "Needs specialist review": "needs_specialist_review",
+                "Later program phase": "later_program_phase",
+            },
+        }
+        action_label = st.radio(
+            "Decision",
+            options=list(action_labels),
+            horizontal=True,
+            key=f"review_action_{packet.packet_id}",
+        )
+        action = action_labels[action_label]
+        reason_label = st.selectbox(
+            "Reason",
+            options=list(reason_labels[action]),
+            key=f"review_reason_{packet.packet_id}_{action}",
+        )
+        note = st.text_area(
+            "Optional review note",
+            max_chars=500,
+            key=f"review_note_{packet.packet_id}",
+            help="A note is required when rejecting with the Other reason.",
+        )
+        reviewer = component_inputs().get("engineer_name", "")
+        st.caption(
+            "Reviewer display name is self-entered and not authenticated: "
+            f"{reviewer or 'Not provided'}"
+        )
+        if st.button(
+            "Record session decision",
+            type="primary",
+            key=f"record_review_{packet.packet_id}",
+        ):
+            try:
+                from orchestration.review import record_review_decision
+
+                decision = record_review_decision(
+                    packet,
+                    decisions,
+                    decision=action,
+                    reason_code=reason_labels[action][reason_label],
+                    note=note,
+                    reviewer_display_name=reviewer,
+                )
+                st.session_state.agent_review_decisions = [
+                    *decisions,
+                    decision,
+                ]
+                st.rerun()
+            except ValueError as exc:
+                st.error(str(exc))
+
+    st.divider()
+    st.button(
+        "Clear session key and review history",
+        on_click=clear_gemini_test_relevance_session,
+    )
 
 
 
@@ -1813,6 +2202,7 @@ def render_header() -> None:
             st.caption(f"LLM provider: {llm_state}")
             for note in st.session_state.get("llm_notes", [])[:3]:
                 st.caption(f"LLM note: {note}")
+        render_gemini_test_relevance_controls()
         st.checkbox(
             "Show intentional demo gap",
             key="demo_gap_mode",
@@ -2360,7 +2750,20 @@ def main() -> None:
     init_state()
     render_header()
 
-    tabs = st.tabs(["Input", "Knowledge Base", "P-Diagram", "DFMEA", "DVP&R", "Traceability", "Gaps", "Dashboard", "Export"])
+    tabs = st.tabs(
+        [
+            "Input",
+            "Knowledge Base",
+            "P-Diagram",
+            "DFMEA",
+            "DVP&R",
+            "Traceability",
+            "Gaps",
+            "Agent Review",
+            "Dashboard",
+            "Export",
+        ]
+    )
     with tabs[0]:
         render_input()
     with tabs[1]:
@@ -2376,8 +2779,10 @@ def main() -> None:
     with tabs[6]:
         render_gaps()
     with tabs[7]:
-        render_dashboard()
+        render_agent_review()
     with tabs[8]:
+        render_dashboard()
+    with tabs[9]:
         render_export()
 
 

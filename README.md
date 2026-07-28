@@ -128,6 +128,31 @@ CI intentionally uses the lightweight fallback embedder so pull requests do not 
 
 Copy `.env.example` to `.env`, set `RAG_LLM_PROVIDER=anthropic` or `openai`, add the provider key, and install its client library. Retrieved context is passed to the model, output must match the application schema, and cited chunk IDs must exist in the retrieved set. Suggestions are labeled for review and are never auto-approved.
 
+### Optional bounded Gemini review
+
+The separate Test Relevance review can use a user-supplied Gemini API key
+without storing it:
+
+```bash
+pip install -r requirements-agentic-gemini.txt
+AGENTIC_TEST_RELEVANCE_GEMINI_ENABLED=1 streamlit run app.py
+```
+
+Generate the deterministic drafts first. Then enter the key in the
+password-masked sidebar field, opt in to sending the displayed bounded context,
+and press the dedicated review button. The key stays in Streamlit session
+memory and is not written to source, logs, caches, exports, or generated
+artifacts. The Gemini response is review-only and cannot change DVP&R,
+traceability, gaps, or exports.
+
+After a valid response, open the **Agent Review** tab to inspect the parent
+consideration, explanation, final citation result, and exact source evidence.
+You can record **Accept for follow-up**, **Reject proposal**, or
+**Defer review** with a validated reason and optional bounded note. These
+decisions are session-only, are not authenticated approvals, and never change
+or enter the generated engineering artifacts or exports. Clearing the session
+review removes the in-memory key, proposal, packets, and decisions.
+
 ## Repository guide
 
 | Path | Purpose |
