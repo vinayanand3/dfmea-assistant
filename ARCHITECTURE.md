@@ -42,6 +42,69 @@ flowchart TD
 
 The application does not ask an LLM to create an entire safety-related analysis from an unconstrained prompt. The baseline generation path uses explicit engineering categories, functions, requirements, failure-mode rules, validation profiles, and AIAG-VDA-aligned Action Priority logic. Retrieval then provides supporting evidence or a visible fallback state.
 
+Deterministic engineering logic is separated from the Streamlit interface:
+
+- `services/risk.py` owns rating, Action Priority, review, and engineering classification rules.
+- `services/dfmea.py` owns DFMEA, P-Diagram, FMEA header, and derived-field calculations.
+- `services/dvpr.py` owns validation profiles and DVP&R generation.
+- `services/traceability.py` owns coverage, traceability, gap, and lessons generation.
+- `services/schemas.py` owns shared output schemas and stable labels.
+- `app.py` imports and re-exports these functions for backward compatibility while it continues to own UI and workflow orchestration.
+
+## Optional orchestration path
+
+The first agentic learning milestone adds a small LangGraph workflow beside the
+existing Streamlit path. It does not replace the application workflow.
+
+```mermaid
+flowchart LR
+    A[Typed engineering state] --> B[Read-only research node]
+    B --> C[Generate drafts node]
+    C --> D[Evidence triage specialist]
+    D --> E[Validate triage citations]
+    E --> F[Bounded risk rationale specialist]
+    F --> G[Validate rationale citations]
+    G --> H[Coverage analysis node]
+    H --> I[Test coverage specialist]
+    I --> J[Validate test coverage citation]
+    J --> K[Deterministic workflow result]
+```
+
+- `orchestration/state.py` defines the typed state shared by graph nodes.
+- `orchestration/research.py` injects an existing vector store and wraps the evaluated `retrieve_groups` API without changing its query, filtering, or reranking behavior.
+- `research_context` records the component query and the four raw evidence groups in state. It does not modify the knowledge base or generated rows.
+- `orchestration/specialist.py` follows a fixed policy: select the first retrieved historical DFMEA failure mode that has a real chunk ID and is not already present in the deterministic draft. It copies at most one source value into a review-only proposal or abstains.
+- `orchestration/citations.py` validates that caller-supplied chunk IDs exist in those raw evidence groups. It reports valid, rejected, and uncited candidates without changing either the candidates or evidence.
+- `orchestration/rationale.py` accepts an optional injected text generator only after the triage citation is valid. The generator sees a fixed component-field subset and only the cited evidence. It may return one review-only rationale of at most 50 words.
+- The rationale node copies source IDs from the validated parent proposal. The generator cannot choose citations. A second named citation gate validates the rationale before the workflow continues.
+- `orchestration/test_coverage.py` follows another fixed policy after gap analysis: pair the first open gap with the first eligible ranked historical DVP&R record. It creates one review question or abstains, without claiming the historical test closes the gap.
+- A final named citation gate confirms that the test-coverage consideration uses a DVP&R chunk retrieved in the same run.
+- `generate_drafts` calls the existing DFMEA, DVP&R, P-Diagram, and lessons services.
+- `analyze_coverage` calls the existing traceability and gap-analysis services.
+- `completed_steps` records visible state transitions for tests and later observability.
+- `requirements-agentic.txt` keeps LangGraph optional so the baseline app remains usable without agentic mode.
+
+This milestone stops before row grounding, citation attachment, LLM enrichment,
+conditional routing, retry logic, autonomous tool selection, persistent
+checkpoints, UI integration, or LangSmith tracing. The research results are
+visible for a later bounded specialist, and the citation gate defines the
+provenance contract the evidence triage specialist must satisfy. The specialist
+does not use an LLM, generate or paraphrase engineering content, assign risk,
+or apply its proposal to the DFMEA. The gate confirms that a chunk was
+retrieved in this run; it does not claim that the chunk semantically proves an
+engineering recommendation. Deterministic generation remains baseline-equivalent.
+
+The risk rationale specialist is the first LLM-shaped seam, but no live provider
+is configured or required. With no injected generator, an invalid parent
+citation, an exception, empty output, or output above the word limit, the node
+abstains and deterministic processing continues. It makes one call at most,
+does not retry, and never applies rationale text to DFMEA or DVP&R artifacts.
+
+The test coverage specialist is deterministic and offline. It does not use an
+LLM, perform semantic matching, create a test method, or change DVP&R,
+traceability, gap status, or coverage status. Its single consideration remains
+separate from every deterministic artifact for engineer review.
+
 Optional LLM enrichment operates behind additional controls:
 
 - retrieved context is supplied to the model;

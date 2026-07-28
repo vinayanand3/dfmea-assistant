@@ -133,8 +133,8 @@ Copy `.env.example` to `.env`, set `RAG_LLM_PROVIDER=anthropic` or `openai`, add
 | Path | Purpose |
 |---|---|
 | `app.py` | Streamlit interface and workflow orchestration |
+| `services/` | reusable deterministic risk, DFMEA, DVP&R, traceability, gap, and lessons logic |
 | `rag/` | loaders, embeddings, storage, retrieval, prompting, and optional LLM integration |
-| `logic/` | deterministic engineering generation and export logic |
 | `evaluation/` | 30-question benchmark, corpus, evaluator, and measured results |
 | `tests/` | unit, integration, evaluation, and end-to-end export tests |
 | `examples/parts/` | synthetic component examples |

@@ -1,0 +1,4 @@
+-r requirements.txt
+
+# Optional orchestration layer. The baseline Streamlit app does not require it.
+langgraph>=1.2,<2.0
