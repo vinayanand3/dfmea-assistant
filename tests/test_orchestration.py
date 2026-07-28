@@ -28,7 +28,7 @@ def example_inputs() -> dict[str, str]:
     return {key: str(value) for key, value in json.loads(path.read_text()).items()}
 
 
-def test_graph_has_nine_explainable_nodes_in_order(tmp_path):
+def test_graph_has_eleven_explainable_nodes_in_order(tmp_path):
     graph = build_engineering_workflow(VectorStore(tmp_path / "empty-store")).get_graph()
 
     assert set(graph.nodes) == {
@@ -42,6 +42,8 @@ def test_graph_has_nine_explainable_nodes_in_order(tmp_path):
         "analyze_coverage",
         "test_coverage_specialist",
         "validate_test_coverage_citations",
+        "test_relevance_specialist",
+        "validate_test_relevance_citations",
         "__end__",
     }
     assert {(edge.source, edge.target) for edge in graph.edges} == {
@@ -54,7 +56,15 @@ def test_graph_has_nine_explainable_nodes_in_order(tmp_path):
         ("validate_rationale_citations", "analyze_coverage"),
         ("analyze_coverage", "test_coverage_specialist"),
         ("test_coverage_specialist", "validate_test_coverage_citations"),
-        ("validate_test_coverage_citations", "__end__"),
+        (
+            "validate_test_coverage_citations",
+            "test_relevance_specialist",
+        ),
+        (
+            "test_relevance_specialist",
+            "validate_test_relevance_citations",
+        ),
+        ("validate_test_relevance_citations", "__end__"),
     }
 
 
@@ -88,11 +98,15 @@ def test_graph_outputs_match_direct_deterministic_services(tmp_path):
         "analyze_coverage",
         "test_coverage_specialist",
         "validate_test_coverage_citations",
+        "test_relevance_specialist",
+        "validate_test_relevance_citations",
     ]
     assert result["specialist_proposal"] is None
     assert result["risk_rationale_proposal"] is None
     assert result["risk_rationale_status"] == "abstained"
     assert result["test_coverage_consideration"] is None
+    assert result["test_relevance_proposal"] is None
+    assert result["test_relevance_status"] == "abstained"
     assert result["citation_validations"] == []
     assert result["errors"] == []
 

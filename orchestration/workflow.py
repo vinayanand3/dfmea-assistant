@@ -22,6 +22,10 @@ from .research import make_research_node
 from .specialist import evidence_triage_specialist
 from .state import CitationCandidate, EngineeringWorkflowState
 from .test_coverage import coverage_consideration_specialist
+from .test_relevance import (
+    TestRelevanceGenerator,
+    make_test_relevance_node,
+)
 
 
 def generate_drafts(state: EngineeringWorkflowState) -> dict[str, Any]:
@@ -50,6 +54,7 @@ def analyze_coverage(state: EngineeringWorkflowState) -> dict[str, Any]:
 def build_engineering_workflow(
     store: VectorStore,
     rationale_generator: RationaleGenerator | None = None,
+    test_relevance_generator: TestRelevanceGenerator | None = None,
 ):
     """Compile the read-only research and deterministic engineering workflow."""
     builder = StateGraph(EngineeringWorkflowState)
@@ -79,6 +84,16 @@ def build_engineering_workflow(
             "validate_test_coverage_citations"
         ),
     )
+    builder.add_node(
+        "test_relevance_specialist",
+        make_test_relevance_node(test_relevance_generator),
+    )
+    builder.add_node(
+        "validate_test_relevance_citations",
+        make_citation_validation_node(
+            "validate_test_relevance_citations"
+        ),
+    )
     builder.add_edge(START, "research_context")
     builder.add_edge("research_context", "generate_drafts")
     builder.add_edge("generate_drafts", "evidence_triage_specialist")
@@ -100,7 +115,15 @@ def build_engineering_workflow(
         "test_coverage_specialist",
         "validate_test_coverage_citations",
     )
-    builder.add_edge("validate_test_coverage_citations", END)
+    builder.add_edge(
+        "validate_test_coverage_citations",
+        "test_relevance_specialist",
+    )
+    builder.add_edge(
+        "test_relevance_specialist",
+        "validate_test_relevance_citations",
+    )
+    builder.add_edge("validate_test_relevance_citations", END)
     return builder.compile()
 
 
@@ -110,9 +133,14 @@ def run_engineering_workflow(
     settings: dict[str, Any] | None = None,
     citation_candidates: list[CitationCandidate] | None = None,
     rationale_generator: RationaleGenerator | None = None,
+    test_relevance_generator: TestRelevanceGenerator | None = None,
 ) -> EngineeringWorkflowState:
     """Run the isolated deterministic graph with a clean initial state."""
-    graph = build_engineering_workflow(store, rationale_generator)
+    graph = build_engineering_workflow(
+        store,
+        rationale_generator,
+        test_relevance_generator,
+    )
     return graph.invoke(
         {
             "inputs": inputs,

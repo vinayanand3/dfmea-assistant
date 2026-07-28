@@ -87,6 +87,36 @@ class TestCoverageConsideration(TypedDict):
     review_status: Literal["proposed"]
 
 
+class TestRelevanceEvidence(TypedDict):
+    """One validated historical test record exposed to the generator."""
+
+    chunk_id: str
+    chunk_text: str
+    source_metadata: dict[str, str]
+
+
+class TestRelevanceRequest(TypedDict):
+    """The complete bounded input passed to the relevance generator."""
+
+    parent_consideration_id: str
+    gap_id: str
+    failure_mode_id: str
+    failure_mode: str
+    source_test_id: str
+    component_context: dict[str, str]
+    evidence: list[TestRelevanceEvidence]
+
+
+class TestRelevanceProposal(TypedDict):
+    """One short test-relevance explanation held for engineer review."""
+
+    relevance_id: str
+    parent_consideration_id: str
+    explanation: str
+    source_chunk_ids: list[str]
+    review_status: Literal["proposed"]
+
+
 class EngineeringWorkflowState(TypedDict):
     """Artifacts passed between explicit engineering workflow nodes.
 
@@ -106,6 +136,9 @@ class EngineeringWorkflowState(TypedDict):
     risk_rationale_status: Literal["generated", "abstained"]
     risk_rationale_reason: str
     test_coverage_consideration: TestCoverageConsideration | None
+    test_relevance_proposal: TestRelevanceProposal | None
+    test_relevance_status: Literal["generated", "abstained"]
+    test_relevance_reason: str
     dfmea_df: pd.DataFrame
     dvp_df: pd.DataFrame
     p_diagram_df: pd.DataFrame

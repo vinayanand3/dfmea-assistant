@@ -67,7 +67,9 @@ flowchart LR
     G --> H[Coverage analysis node]
     H --> I[Test coverage specialist]
     I --> J[Validate test coverage citation]
-    J --> K[Deterministic workflow result]
+    J --> K[Bounded test relevance specialist]
+    K --> L[Validate test relevance citation]
+    L --> M[Deterministic workflow result]
 ```
 
 - `orchestration/state.py` defines the typed state shared by graph nodes.
@@ -79,6 +81,9 @@ flowchart LR
 - The rationale node copies source IDs from the validated parent proposal. The generator cannot choose citations. A second named citation gate validates the rationale before the workflow continues.
 - `orchestration/test_coverage.py` follows another fixed policy after gap analysis: pair the first open gap with the first eligible ranked historical DVP&R record. It creates one review question or abstains, without claiming the historical test closes the gap.
 - A final named citation gate confirms that the test-coverage consideration uses a DVP&R chunk retrieved in the same run.
+- `orchestration/test_relevance.py` accepts a separate optional injected text generator only after the test-coverage citation is valid. It receives fixed consideration fields, a fixed component-field subset, and only the exact cited DVP&R evidence.
+- The test relevance node may return one review-only explanation of at most 50 words. It copies source IDs from the validated parent, rejects explicit closure and certainty language, and cannot select citations.
+- A second test-specific named citation gate validates the relevance explanation before the workflow ends.
 - `generate_drafts` calls the existing DFMEA, DVP&R, P-Diagram, and lessons services.
 - `analyze_coverage` calls the existing traceability and gap-analysis services.
 - `completed_steps` records visible state transitions for tests and later observability.
@@ -104,6 +109,14 @@ The test coverage specialist is deterministic and offline. It does not use an
 LLM, perform semantic matching, create a test method, or change DVP&R,
 traceability, gap status, or coverage status. Its single consideration remains
 separate from every deterministic artifact for engineer review.
+
+The test relevance specialist is another provider-neutral, LLM-shaped seam.
+No live provider is configured or required. With no injected generator, an
+invalid parent citation, missing cited DVP&R evidence, an exception, non-text
+or empty output, output above 50 words, or prohibited closure language, the
+node abstains. It makes one call at most, does not retry, and never changes
+DVP&R, traceability, gaps, or coverage status. Its output remains an
+unapproved proposal for engineer review.
 
 Optional LLM enrichment operates behind additional controls:
 
