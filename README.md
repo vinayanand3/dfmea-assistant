@@ -140,6 +140,7 @@ Copy `.env.example` to `.env`, set `RAG_LLM_PROVIDER=anthropic` or `openai`, add
 | `examples/parts/` | synthetic component examples |
 | `MEDIUM_ARTICLE.md` | copy-ready portfolio article with screenshot placeholders |
 | `ARCHITECTURE.md` | system design and trust boundaries |
+| `BASELINE_RAG_V1.md` | frozen non-agentic RAG metrics, regression gates, and reproduction commands |
 | `LIMITATIONS.md` | known gaps and production roadmap |
 
 ## Responsible use and project status
