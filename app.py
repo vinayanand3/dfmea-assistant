@@ -1262,11 +1262,11 @@ def review_packet_label(packet: Any) -> str:
     """Return a neutral selector label for either supported packet type."""
     if packet.proposal_type == "risk_rationale":
         return (
-            f"{packet.packet_id} | Risk rationale | "
+            f"{packet.packet_id} | Risk Review | "
             f"{packet.failure_mode}"
         )
     return (
-        f"{packet.packet_id} | Test relevance | "
+        f"{packet.packet_id} | Test Relevance | "
         f"{packet.source_test_id} | {packet.gap_id}"
     )
 
@@ -1370,11 +1370,22 @@ def render_agent_review() -> None:
         return
 
     packet_by_id = {packet.packet_id: packet for packet in packets}
+    test_packet_count = sum(
+        packet.proposal_type == "test_relevance" for packet in packets
+    )
+    risk_packet_count = sum(
+        packet.proposal_type == "risk_rationale" for packet in packets
+    )
+    st.caption(
+        f"{len(packets)} review packet(s) in this session: "
+        f"{test_packet_count} Test Relevance, "
+        f"{risk_packet_count} Risk Review. Select any packet below."
+    )
     active_id = st.session_state.get("active_agent_review_packet_id", "")
     if active_id not in packet_by_id:
         active_id = packets[-1].packet_id
     packet_id = st.selectbox(
-        "Review packet",
+        f"Review packet ({len(packets)} available)",
         options=list(packet_by_id),
         index=list(packet_by_id).index(active_id),
         format_func=lambda value: review_packet_label(packet_by_id[value]),
@@ -2481,8 +2492,12 @@ def render_header() -> None:
             help="When enabled, a bracket or fastener risk may be left without validation so gap detection is visible. Crash validation is always generated.",
         )
         st.divider()
-        if st.button("Generate Drafts", type="primary", width="stretch"):
-            generate_all()
+        if st.button(
+            "Generate Drafts",
+            type="primary",
+            width="stretch",
+            on_click=generate_all,
+        ):
             if st.session_state.rag_error:
                 st.error(f"Drafts generated, but {st.session_state.rag_error}")
             else:
@@ -2536,8 +2551,11 @@ def render_input() -> None:
         st.caption("Auto-derived identification block. A production version would pull this from the program FMEA register.")
         st.dataframe(fmea_header_dataframe(component_inputs()), width="stretch", hide_index=True)
 
-    if st.button("Generate Drafts", type="primary"):
-        generate_all()
+    if st.button(
+        "Generate Drafts",
+        type="primary",
+        on_click=generate_all,
+    ):
         if st.session_state.rag_error:
             st.error(f"Drafts generated, but {st.session_state.rag_error}")
         else:
