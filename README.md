@@ -1,12 +1,4 @@
----
-title: Dfmea Assistant
-emoji: 🚀
-colorFrom: blue
-colorTo: red
-sdk: streamlit
-app_file: app.py
-pinned: false
----
+
 
 # BIW DFMEA and DVP&R AI Assistant
 
@@ -151,4 +143,4 @@ The design goal is not to replace an engineer. It is to make prior evidence easi
 
 ## Author
 
-Built by Vinay Anand Bhaskarla as a career-transition portfolio project connecting automotive BIW engineering experience with applied AI, retrieval evaluation, data engineering, and responsible human-in-the-loop system design.
+Built by Vinay Anand Bhaskarla connecting automotive BIW engineering experience with applied AI, retrieval evaluation, data engineering, and responsible human-in-the-loop system design.
