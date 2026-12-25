@@ -74,6 +74,18 @@ def best_match_for_row(
     return None
 
 
+def match_for_chunk(
+    store: VectorStore,
+    row_text: str,
+    document_type: str,
+    chunk_id: str,
+) -> dict[str, Any] | None:
+    """Return one known chunk with its similarity to the row, or None if it is not indexed."""
+    chunks = store.list_chunks(document_type)
+    results = store.search(row_text, top_k=len(chunks), filters={"document_type": document_type})
+    return next((result for result in results if result.get("chunk_id") == chunk_id), None)
+
+
 def ranked_search(
     store: VectorStore,
     query: str,

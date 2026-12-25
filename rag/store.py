@@ -153,6 +153,13 @@ class VectorStore:
             results.append(record)
         return results
 
+    def list_chunks(self, document_type: str) -> list[dict[str, Any]]:
+        """Return every chunk of one document type, in index order."""
+        return [
+            chunk for chunk in self._chunks
+            if chunk.get("metadata", {}).get("document_type") == document_type
+        ]
+
     def delete_collection(self) -> None:
         self._chunks, self._vectors = [], None
         for file in (self._meta_file, self._vec_file):

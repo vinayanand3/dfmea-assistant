@@ -40,7 +40,13 @@ flowchart TD
 
 ## Generation path
 
-The application does not ask an LLM to create an entire safety-related analysis from an unconstrained prompt. The baseline generation path uses explicit engineering categories, functions, requirements, failure-mode rules, validation profiles, and AIAG-VDA-aligned Action Priority logic. Retrieval then provides supporting evidence or a visible fallback state.
+The application does not ask an LLM to create an entire safety-related analysis from an unconstrained prompt. The baseline generation path uses explicit engineering categories, functions, requirements, failure-mode rules, validation profiles, and AIAG-VDA-aligned Action Priority logic. Historical DFMEA and DVP&R spreadsheet rows in the knowledge base then shape the draft in three ways, recorded in each row's **Draft Basis**:
+
+- **Same part family:** the prior failure, cause, controls, and ratings become the row, replacing the matching generic rule. Prior tests are reused.
+- **Different part, same failure:** the rule row stays, with the prior cause and action added for the engineer to check.
+- **Different part, shared trait:** a failure the rules do not cover is raised when both parts share a trait such as ultra-high-strength steel or a battery interface.
+
+Prior ratings and criteria are starting points and are worded that way. Rows drafted from a record cite that exact record. Every other row receives retrieved supporting evidence or a visible fallback state.
 
 Optional LLM enrichment operates behind additional controls:
 
