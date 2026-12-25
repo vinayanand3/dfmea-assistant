@@ -263,9 +263,8 @@ def test_llm_output_validation_rejects_bad_rows():
     assert any("invented" in n for n in notes)
 
 
-def test_app_generation_has_source_fields_and_gap_analysis(tmp_path):
+def test_app_generation_has_source_fields_and_gap_analysis():
     """End-to-end: generation produces roadmap source fields; gap analysis flags high-risk items."""
-    os.environ["VECTOR_DB_PATH"] = str(tmp_path / "vs")
     sys.argv = ["app.py"]
     import importlib
     import app as app_module

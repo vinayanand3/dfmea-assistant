@@ -75,8 +75,15 @@ The detailed data flow, trust boundaries, and deployment model are documented in
 4. In **Knowledge Base**, search `front rail crash folding` and expand **View full retrieved record**.
 5. Inspect the DFMEA source fields, the linked DVP&R rows, Traceability, and Gaps.
 6. In **Export**, download the review workbook.
+7. In the sidebar, choose **Save work to a file**. After a refresh, reopen that file to continue.
 
 Only upload synthetic or approved non-confidential material to the public demo.
+
+## Visitor data and saved work
+
+Each visitor gets a separate knowledge base, starting from the bundled synthetic corpus. Other visitors cannot search or clear it. Uploads and drafts stay in the app's memory for that visit, are not written to the server's disk, and are gone after a refresh.
+
+**Save work to a file** downloads one JSON file with the inputs, edited tables, and the text of the documents in the knowledge base. **Reopen saved work** restores it, also on another computer. Anyone who has the file can read it, so store it like the documents it came from.
 
 ## Run locally
 
@@ -126,7 +133,7 @@ Copy `.env.example` to `.env`, set `RAG_LLM_PROVIDER=anthropic` or `openai`, add
 |---|---|
 | `app.py` | Streamlit interface and workflow orchestration |
 | `rag/` | loaders, embeddings, storage, retrieval, prompting, and optional LLM integration |
-| `logic/` | input triggers, joint and material rules, and drafting from prior records |
+| `logic/` | input triggers, joint and material rules, drafting from prior records, and the saved work file |
 | `evaluation/` | 30-question benchmark, corpus, evaluator, and measured results |
 | `tests/` | unit, integration, evaluation, and end-to-end export tests |
 | `examples/parts/` | synthetic component examples |
@@ -137,7 +144,7 @@ Copy `.env.example` to `.env`, set `RAG_LLM_PROVIDER=anthropic` or `openai`, add
 
 ## Responsible use and project status
 
-This repository is a tested public prototype, not an AIAG or VDA certified product and not an engineering release system. Public data and benchmark records are synthetic. It does not currently provide authentication, tenant isolation, enterprise audit logging, malware scanning, or production-grade persistence. Review [LIMITATIONS.md](LIMITATIONS.md) and [SECURITY.md](SECURITY.md) before any pilot.
+This repository is a tested public prototype, not an AIAG or VDA certified product and not an engineering release system. Public data and benchmark records are synthetic. It does not currently provide authentication, audited tenant isolation, enterprise audit logging, malware scanning, or production-grade persistence. Review [LIMITATIONS.md](LIMITATIONS.md) and [SECURITY.md](SECURITY.md) before any pilot.
 
 The design goal is not to replace an engineer. It is to make prior evidence easier to find, make draft reasoning more explicit, and make missing validation coverage harder to overlook.
 
