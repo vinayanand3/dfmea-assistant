@@ -4121,14 +4121,14 @@ def render_traceability() -> None:
         refresh_downstream_from_edits()
     trace_df = st.session_state.trace_df
     c1, c2, c3, c4, c5, c6, c7, c8 = st.columns(8)
-    c1.metric("Failure Modes", len(trace_df))
+    c1.metric("Risks", len(trace_df))
     c2.metric("Covered", safe_count(trace_df, "Coverage Status", "Covered"))
     c3.metric("Planned", safe_count(trace_df, "Coverage Status", "Planned"))
     c4.metric("Partial", safe_count(trace_df, "Coverage Status", "Partial"))
     c5.metric("Proposed", safe_count(trace_df, "Coverage Status", "Proposed Coverage"))
     c6.metric("Failed", safe_count(trace_df, "Coverage Status", "Failed"))
     c7.metric("Gaps", safe_count(trace_df, "Coverage Status", "Gap"))
-    c8.metric("Coverage Score", f"{mean_numeric(trace_df, 'Coverage Score'):.0f}%")
+    c8.metric("Score", f"{mean_numeric(trace_df, 'Coverage Score'):.0f}%")
     st.dataframe(trace_df, width="stretch", hide_index=True)
     st.download_button("Download Traceability CSV", dataframe_to_csv(trace_df), "traceability.csv", "text/csv")
 
