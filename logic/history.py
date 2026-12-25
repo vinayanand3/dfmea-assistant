@@ -28,6 +28,7 @@ _ALIASES = {
     "detection": ("Detection",),
     "category": ("Risk Category",),
     "function": ("Function",),
+    "program": ("Program",),
     "failure_mode_id": ("Failure Mode ID",),
     "linked_failure_mode": ("Linked Failure Mode",),
     "linked_failure_mode_id": ("Linked Failure Mode ID",),
@@ -107,17 +108,45 @@ def _text_key(value: str) -> str:
     return " ".join(value.lower().split())
 
 
-def tests_for_failure(failure: dict[str, Any], tests: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Prior tests for one prior failure. IDs repeat across files, so names must match too."""
+def _program(record: dict[str, Any]) -> str:
+    """Program from its own column, or from a component name such as 'P1 Front Rail'."""
+    tag = re.search(r"\bp\d+\b", record.get("component", "").lower())
+    return _text_key(record.get("program", "")) or (tag.group(0) if tag else "")
+
+
+def _same_origin(first: dict[str, Any], second: dict[str, Any]) -> bool:
+    """True unless both records state a component or program and those differ."""
+    components = first.get("component", ""), second.get("component", "")
+    programs = _program(first), _program(second)
+    if all(components) and not same_part_family(*components):
+        return False
+    return not all(programs) or programs[0] == programs[1]
+
+
+def _describes(test: dict[str, Any], failure: dict[str, Any]) -> bool:
+    ids = test["linked_failure_mode_id"], failure["failure_mode_id"]
+    return (
+        _text_key(test["linked_failure_mode"]) == _text_key(failure["failure_mode"])
+        and (not all(ids) or ids[0] == ids[1])
+        and _same_origin(test, failure)
+    )
+
+
+def tests_for_failure(
+    failure: dict[str, Any],
+    tests: list[dict[str, Any]],
+    failures: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Prior tests that clearly belong to one prior failure.
+
+    IDs and names repeat across programs. A test that fits failures from different
+    origins is left out, because its criteria may belong to another part.
+    """
     return [
         test
         for test in tests
-        if _text_key(test["linked_failure_mode"]) == _text_key(failure["failure_mode"])
-        and (
-            not test["linked_failure_mode_id"]
-            or not failure["failure_mode_id"]
-            or test["linked_failure_mode_id"] == failure["failure_mode_id"]
-        )
+        if _describes(test, failure)
+        and all(_same_origin(failure, other) for other in failures if _describes(test, other))
     ]
 
 

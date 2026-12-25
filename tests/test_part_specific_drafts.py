@@ -69,6 +69,14 @@ def _tests(dvp, row):
         ("does not meet fatigue target", ["fatigue"], True),
         ("no welds. Spot weld added later", ["weld"], True),
         ("notable weld distortion", ["weld"], True),
+        ("No weld penetration", ["weld"], True),
+        ("No crash margin", ["crash"], True),
+        ("No fatigue life margin", ["fatigue"], True),
+        ("No corrosion protection", ["corrosion"], True),
+        ("no stiffness", ["stiffness"], True),
+        ("no load path to the sill", ["load path"], True),
+        ("no spot welds used on this part", ["weld"], False),
+        ("no corrosion exposure", ["corrosion"], False),
     ],
 )
 def test_ruled_out_terms_do_not_trigger(text, terms, expected):
@@ -213,11 +221,33 @@ def test_record_text_may_span_lines_and_contain_colons():
     assert record["cause"] == "Thin gauge: see report second line"
 
 
-def test_reused_failure_ids_do_not_borrow_another_programs_test():
+TEST = {"linked_failure_mode_id": "X-1", "linked_failure_mode": "tow hook  Tear-out", "test": "Pull test"}
+
+
+@pytest.mark.parametrize(
+    "changes, expected",
+    [
+        ({}, True),
+        ({"component": "P3 Front Rail Reinforcement"}, True),
+        ({"program": "P3"}, True),
+        ({"linked_failure_mode": "Something else"}, False),
+        ({"linked_failure_mode_id": "X-2"}, False),
+        ({"component": "P3 Roof Rail"}, False),
+        ({"component": "P4 Front Rail"}, False),
+        ({"program": "P4"}, False),
+    ],
+)
+def test_prior_tests_must_come_from_the_same_origin(changes, expected):
     failure = _records()[0]
-    test = {"linked_failure_mode_id": "X-1", "linked_failure_mode": "Something else", "test": "T"}
-    assert history.tests_for_failure(failure, [test]) == []
-    assert history.tests_for_failure(failure, [{**test, "linked_failure_mode": "tow hook  Tear-out"}])
+    assert bool(history.tests_for_failure(failure, [{**TEST, **changes}], [failure])) is expected
+
+
+def test_unlabeled_test_is_not_reused_when_it_fits_two_parts():
+    front, roof = _records()[0], _records(Component="P3 Roof Rail")[0]
+    assert history.tests_for_failure(front, [TEST], [front]) == [TEST]
+    assert history.tests_for_failure(front, [TEST], [front, roof]) == []
+    labeled = {**TEST, "component": "P3 Front Rail"}
+    assert history.tests_for_failure(front, [labeled], [front, roof]) == [labeled]
 
 
 @pytest.mark.parametrize(

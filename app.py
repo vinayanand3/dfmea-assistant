@@ -2280,7 +2280,7 @@ def generate_dvp(
         reused: list[dict[str, Any]] = []
         failure = failures_by_chunk.get(str(row.get("Source Chunk ID", "")))
         if failure and row.get("Draft Basis") in (history.SAME_PART, history.OTHER_PART):
-            reused = prior_validation_rows(row, history.tests_for_failure(failure, prior_tests or []))
+            reused = prior_validation_rows(row, history.tests_for_failure(failure, prior_tests or [], prior_failures or []))
         rows.extend(reused)
         # High-severity risks still need both CAE and physical proof, so the rules fill that in.
         if not reused or (int(row.get("Severity", 0) or 0) >= 8 and not _covers_cae_and_physical(reused)):
