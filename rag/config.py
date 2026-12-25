@@ -45,8 +45,7 @@ def env_float(key: str, default: float) -> float:
         return default
 
 
-# Vector store / retrieval
-VECTOR_DB_PATH = env("VECTOR_DB_PATH", "data/vector_store")
+# Retrieval
 RAG_TOP_K_DFMEA = env_int("RAG_TOP_K_DFMEA", 5)
 RAG_TOP_K_DVPR = env_int("RAG_TOP_K_DVPR", 5)
 RAG_TOP_K_LESSONS = env_int("RAG_TOP_K_LESSONS", 3)

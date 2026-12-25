@@ -33,7 +33,7 @@ flowchart TD
 2. Spreadsheet rows become one chunk per engineering record. Text documents are divided into bounded, overlapping chunks.
 3. Metadata preserves source file, sheet, row, document type, source strength, component, failure mode, and risk category.
 4. `rag/embeddings.py` selects MiniLM unless fallback is explicitly forced or the semantic model cannot initialize.
-5. `rag/store.py` stores JSON metadata and NumPy vectors. Content hashes prevent duplicate chunks.
+5. `rag/store.py` holds chunk metadata and NumPy vectors, in memory for the app and on disk for the evaluator. Content hashes prevent duplicate chunks.
 6. `rag/retriever.py` performs cosine retrieval, metadata filtering, and component-conflict reranking.
 7. Generated rows receive source file, sheet, row, chunk ID, evidence preview, confidence, component-match classification, and a change-log event.
 8. A retrieval below the configured threshold remains a visibly labeled rules-based fallback.
@@ -56,8 +56,13 @@ Optional LLM enrichment operates behind additional controls:
 - invalid or invented chunk IDs are removed;
 - every proposed row requires engineer review.
 
+## Sessions and saved work
+
+The bundled corpus is embedded once per process. Each browser session gets its own in-memory copy, so uploads and clearing affect only that visitor. `logic/saved_work.py` writes the inputs, tables, and knowledge base text to a JSON file that the visitor keeps. Reopening checks the whole file before changing the session and embeds the documents again, so a file also opens where a different embedding model is active.
+
 ## Trust boundaries
 
+- Saved work files are untrusted input; a file that fails any check is refused and the current work is kept.
 - Uploaded files are treated as engineering reference material, not approval authority.
 - Synthetic demo records are labeled as synthetic.
 - Numerical targets must be entered from controlled requirements or standards.
@@ -67,4 +72,4 @@ Optional LLM enrichment operates behind additional controls:
 
 ## Deployment
 
-The current deployment is a single-process Streamlit application with a local JSON and NumPy vector store. This is suitable for a public prototype and small pilot. A production deployment would separate the UI, retrieval service, persistent database, authentication, authorization, secrets, observability, and audit logging.
+The current deployment is a single-process Streamlit application with an in-memory NumPy vector store per session. This is suitable for a public prototype and small pilot. A production deployment would separate the UI, retrieval service, persistent database, authentication, authorization, secrets, observability, and audit logging.

@@ -189,8 +189,7 @@ def test_matching_llm_test_links_despite_case_and_spacing(monkeypatch):
 
 # ---------------------------------------------------------- Drafts vs. inputs
 @pytest.fixture()
-def ui(tmp_path, monkeypatch):
-    monkeypatch.setenv("VECTOR_DB_PATH", str(tmp_path / "ui"))
+def ui():
     return AppTest.from_file(str(REPO / "app.py"), default_timeout=60).run()
 
 

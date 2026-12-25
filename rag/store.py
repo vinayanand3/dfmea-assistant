@@ -1,4 +1,4 @@
-"""Local vector store with JSON + npy persistence.
+"""Local vector store, in memory or with JSON + npy persistence.
 
 Implements the interface recommended in the RAG roadmap (add_chunks, search,
 delete_collection, get_collection_stats) with a small numpy cosine-similarity
@@ -8,6 +8,7 @@ A production version can swap this class for ChromaDB or pgvector unchanged.
 
 from __future__ import annotations
 
+import copy
 import hashlib
 import json
 from datetime import datetime, timezone
@@ -25,14 +26,26 @@ def chunk_hash(file_name: str, sheet_name: str, row_number: Any, chunk_text: str
 
 
 class VectorStore:
-    def __init__(self, path: str | Path = "data/vector_store") -> None:
-        self.path = Path(path)
-        self.path.mkdir(parents=True, exist_ok=True)
-        self._meta_file = self.path / "chunks.json"
-        self._vec_file = self.path / "embeddings.npy"
+    def __init__(self, path: str | Path | None = None) -> None:
+        """Without a path the store lives in memory and nothing is written to disk."""
+        self.path = Path(path) if path is not None else None
         self._chunks: list[dict[str, Any]] = []
         self._vectors: np.ndarray | None = None
-        self._load()
+        if self.path is not None:
+            self.path.mkdir(parents=True, exist_ok=True)
+            self._meta_file = self.path / "chunks.json"
+            self._vec_file = self.path / "embeddings.npy"
+            self._load()
+
+    def in_memory_copy(self) -> "VectorStore":
+        """Return an independent in-memory store with the same contents."""
+        clone = VectorStore()
+        clone._chunks = self.export_chunks()
+        clone._vectors = None if self._vectors is None else self._vectors.copy()
+        return clone
+
+    def export_chunks(self) -> list[dict[str, Any]]:
+        return copy.deepcopy(self._chunks)
 
     # ------------------------------------------------------------- persistence
     def _load(self) -> None:
@@ -51,6 +64,8 @@ class VectorStore:
             self._vectors = None
 
     def _save(self) -> None:
+        if self.path is None:
+            return
         self._meta_file.write_text(json.dumps(self._chunks, ensure_ascii=False))
         if self._vectors is not None:
             np.save(self._vec_file, self._vectors)
@@ -162,6 +177,8 @@ class VectorStore:
 
     def delete_collection(self) -> None:
         self._chunks, self._vectors = [], None
+        if self.path is None:
+            return
         for file in (self._meta_file, self._vec_file):
             if file.exists():
                 file.unlink()
@@ -194,7 +211,7 @@ class VectorStore:
             "active_embedding_model": active_status["name"],
             "semantic_embeddings": active_status["is_semantic"],
             "embedding_fallback_reason": active_status["fallback_reason"],
-            "path": str(self.path),
+            "path": str(self.path) if self.path is not None else "In memory, this visit only",
         }
 
     def _ensure_embeddings(self, embedder: Any) -> None:

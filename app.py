@@ -18,7 +18,7 @@ from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.worksheet.datavalidation import DataValidation
 from openpyxl.utils import get_column_letter
 
-from logic import history
+from logic import history, saved_work
 from logic.part_rules import TEST_BY_FAILURE_MODE, triggered_rules
 from logic.triggers import crash_load_cases, find_trigger
 
@@ -419,7 +419,6 @@ DEMO_INPUTS = PART_EXAMPLES.get(DEFAULT_PART_LABEL, {})
 # --------------------------------------------------------------------------- RAG
 try:
     from rag import VectorStore, load_file_to_chunks
-    from rag import config as rag_config
     from rag.llm import generate_llm_enrichment, llm_status
     from rag.prompt_builder import build_rag_prompt
     from rag.retriever import (
@@ -432,15 +431,10 @@ try:
     )
 
     RAG_IMPORT_ERROR = ""
-    VECTOR_DB_PATH = Path(rag_config.VECTOR_DB_PATH)
-    if not VECTOR_DB_PATH.is_absolute():
-        VECTOR_DB_PATH = Path(__file__).parent / rag_config.VECTOR_DB_PATH
 except Exception as _rag_exc:  # keeps the app usable if RAG deps are missing
     RAG_IMPORT_ERROR = str(_rag_exc)
-    VECTOR_DB_PATH = Path(__file__).parent / "data" / "vector_store"
 
 KB_SEED_DIR = Path(__file__).parent / "data" / "knowledge_base"
-KB_UPLOAD_DIR = Path(__file__).parent / "data" / "uploaded_docs"
 RAG_DISCLAIMER = (
     "RAG results are used as engineering reference only. Engineer review and approval "
     "are required before release."
@@ -498,9 +492,22 @@ _SEED_FILE_TYPES = {
 }
 
 
-@st.cache_resource
+@st.cache_resource(show_spinner="Preparing the demo knowledge base...")
+def demo_knowledge_base() -> "VectorStore":
+    """The bundled corpus, embedded once and shared by all visitors. Only ever copied, never changed."""
+    store = VectorStore()
+    seed_knowledge_base(store)
+    return store
+
+
 def get_rag_store() -> "VectorStore":
-    return VectorStore(VECTOR_DB_PATH)
+    """This visitor's own knowledge base, held in memory for their session only."""
+    if "rag_store" not in st.session_state:
+        try:
+            st.session_state["rag_store"] = demo_knowledge_base().in_memory_copy()
+        except Exception:  # an unreadable demo corpus must not block uploads
+            st.session_state["rag_store"] = VectorStore()
+    return st.session_state["rag_store"]
 
 
 def seed_knowledge_base(store: "VectorStore") -> int:
@@ -984,7 +991,7 @@ def kb_summary_dataframe() -> pd.DataFrame:
                 ("Document Types", ", ".join(f"{k} ({v})" for k, v in sorted(stats["document_types"].items())) or "None"),
                 ("Source Strength Breakdown", ", ".join(f"{k} ({v})" for k, v in sorted(stats["source_strengths"].items())) or "None"),
                 ("Last Indexed", stats["last_indexed"] or "Never"),
-                ("Vector Database Path", stats["path"]),
+                ("Knowledge Base Storage", stats["path"]),
                 ("Embedding Model", stats["embedding_model"]),
             ]
         except Exception as exc:
@@ -1015,15 +1022,9 @@ def init_state() -> None:
     st.session_state.setdefault("last_generated", False)
     # Inputs the current drafts were generated from; None until something is generated.
     st.session_state.setdefault("draft_inputs", None)
-    # Auto-seed the knowledge base so RAG works out of the box (incl. ephemeral HF Spaces).
-    if not RAG_IMPORT_ERROR and not st.session_state.get("kb_seed_attempted"):
-        st.session_state["kb_seed_attempted"] = True
-        try:
-            store = get_rag_store()
-            if store.get_collection_stats()["chunks"] == 0:
-                seed_knowledge_base(store)
-        except Exception:
-            pass
+    st.session_state.setdefault("saved_work_nonce", 0)
+    st.session_state.setdefault("saved_work_message", None)
+    st.session_state.setdefault("dvp_message", None)
 
 
 def component_inputs() -> dict[str, str]:
@@ -3926,6 +3927,10 @@ def render_input() -> None:
 def render_knowledge_base() -> None:
     st.subheader("Knowledge Base (Local RAG)")
     st.caption(RAG_DISCLAIMER)
+    st.caption(
+        "This knowledge base is yours alone: other visitors cannot search or clear it. "
+        "It is cleared when you refresh or close the page, unless you save your work from the sidebar."
+    )
     if RAG_IMPORT_ERROR:
         st.error(f"RAG layer unavailable: {RAG_IMPORT_ERROR}. Install requirements and restart.")
         return
@@ -3958,7 +3963,7 @@ def render_knowledge_base() -> None:
             )
             st.rerun()
     with col_clear:
-        if st.button("Clear knowledge base", help="Delete all indexed chunks and embeddings."):
+        if st.button("Clear knowledge base", help="Delete everything in your knowledge base. Other visitors are not affected."):
             store.delete_collection()
             st.session_state.retrieved_sources_df = empty_df(RETRIEVED_SOURCES_COLUMNS)
             st.session_state.dfmea_df = _mark_frame_as_rag_fallback(st.session_state.dfmea_df)
@@ -3993,16 +3998,14 @@ def render_knowledge_base() -> None:
     if uploads and len(uploads) > 1:
         st.caption(f"All {len(uploads)} files will be indexed as {doc_type}. Upload separately when document types differ.")
     if uploads and st.button("Process files", type="primary"):
-        KB_UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
         total = 0
         processed = 0
         unchanged = 0
         failures: list[str] = []
         for file in uploads:
             try:
-                saved = KB_UPLOAD_DIR / file.name
                 file_bytes = file.getvalue()
-                chunks = load_file_to_chunks(saved, doc_type, strength, file_bytes=file_bytes)
+                chunks = load_file_to_chunks(file.name, doc_type, strength, file_bytes=file_bytes)
                 if not chunks:
                     failures.append(f"{file.name}: no indexable content found")
                     continue
@@ -4016,7 +4019,6 @@ def render_knowledge_base() -> None:
                     total += changed
                 else:
                     unchanged += 1
-                saved.write_bytes(file_bytes)
                 processed += 1
             except Exception as exc:
                 failures.append(f"{file.name}: {exc}")
@@ -4142,6 +4144,31 @@ def render_knowledge_base() -> None:
         st.dataframe(st.session_state.retrieved_sources_df, width="stretch", hide_index=True)
 
 
+def edit_table(name: str, recalculate: Any = None, **options: Any) -> None:
+    """Edit the table in session state `name`, keeping every edit.
+
+    Streamlit resets an editor when its input data changes, which drops the next edit. So the
+    editor keeps the same starting rows while someone types, and gets new ones only when the
+    app replaced the table or an edit changed calculated columns.
+    """
+    state = st.session_state
+    nonce_key, start_key, result_key = f"{name}_editor_nonce", f"{name}_editor_start", f"{name}_editor_result"
+    state.setdefault(nonce_key, 0)
+    replaced = state.get(result_key) is not state[name]
+    if replaced or f"{name}_editor_{state[nonce_key]}" not in state:
+        state[nonce_key] += 1
+        state[start_key] = recalculate(state[name]) if recalculate else state[name]
+    editor_key = f"{name}_editor_{state[nonce_key]}"
+    edited = st.data_editor(
+        state[start_key], key=editor_key, num_rows="dynamic", width="stretch", hide_index=True, **options
+    )
+    result = recalculate(edited) if recalculate else edited
+    state[name] = state[result_key] = result
+    if any(state[editor_key].values()) and not result.equals(edited):
+        state[result_key] = None  # show the recalculated columns
+        st.rerun()
+
+
 def render_pdiagram() -> None:
     st.subheader("P-Diagram (Function Analysis)")
     st.caption(
@@ -4159,12 +4186,7 @@ def render_pdiagram() -> None:
     c1.metric("Control Factors", int((pdiag["Element"] == "Control Factor").sum()))
     c2.metric("Noise Factor Categories", int(pdiag["Element"].str.startswith("Noise:").sum()))
     c3.metric("Error States", int((pdiag["Element"] == "Error State").sum()))
-    st.session_state.pdiag_df = st.data_editor(
-        pdiag,
-        num_rows="dynamic",
-        width="stretch",
-        hide_index=True,
-    )
+    edit_table("pdiag_df")
     st.caption("Error states listed here should each map to a failure mode in the DFMEA tab.")
     st.download_button("Download P-Diagram CSV", dataframe_to_csv(st.session_state.pdiag_df), "p_diagram.csv", "text/csv")
 
@@ -4197,11 +4219,9 @@ def render_dfmea() -> None:
     if not st.session_state.dfmea_df.empty:
         counts = st.session_state.dfmea_df["Draft Basis"].value_counts()
         st.caption("Where these rows came from: " + "; ".join(f"{basis} ({count})" for basis, count in counts.items()))
-    st.session_state.dfmea_df = st.data_editor(
-        st.session_state.dfmea_df,
-        num_rows="dynamic",
-        width="stretch",
-        hide_index=True,
+    edit_table(
+        "dfmea_df",
+        recalculate=recalculate_dfmea_derived_fields,
         column_config={
             "Initial Severity": st.column_config.NumberColumn(min_value=1, max_value=10, step=1),
             "Initial Occurrence": st.column_config.NumberColumn(min_value=1, max_value=10, step=1),
@@ -4230,7 +4250,6 @@ def render_dfmea() -> None:
             "Reason for Human Review",
         ],
     )
-    st.session_state.dfmea_df = recalculate_dfmea_derived_fields(st.session_state.dfmea_df)
     refresh_downstream_from_edits()
     st.download_button("Download DFMEA CSV", dataframe_to_csv(st.session_state.dfmea_df), "dfmea_draft.csv", "text/csv")
 
@@ -4266,15 +4285,19 @@ def render_dvp() -> None:
             st.session_state.dvp_df,
             retrieved_df,
         )
-        if st.session_state.rag_error:
-            st.error(f"DVP&R generated, but {st.session_state.rag_error}")
-        else:
-            st.success("DVP&R generated, grounded, and linked to function, requirement, and failure-mode IDs.")
-    st.session_state.dvp_df = st.data_editor(
-        st.session_state.dvp_df,
-        num_rows="dynamic",
-        width="stretch",
-        hide_index=True,
+        st.session_state.dvp_message = (
+            ("error", f"DVP&R generated, but {st.session_state.rag_error}")
+            if st.session_state.rag_error
+            else ("success", "DVP&R generated, grounded, and linked to function, requirement, and failure-mode IDs.")
+        )
+        # The DFMEA tab has already drawn the previous rows; redraw it before anyone edits them.
+        st.rerun()
+    if st.session_state.dvp_message:
+        level, text = st.session_state.dvp_message
+        st.session_state.dvp_message = None
+        getattr(st, level)(text)
+    edit_table(
+        "dvp_df",
         column_config={
             "Pass / Fail": st.column_config.SelectboxColumn(options=PASS_FAIL_VALUES),
             "Validation Status": st.column_config.SelectboxColumn(options=VALIDATION_STATUS_VALUES),
@@ -4412,6 +4435,92 @@ def render_export() -> None:
         )
 
 
+SAVED_TABLES = {
+    "pdiag_df": P_DIAGRAM_COLUMNS,
+    "dfmea_df": DFMEA_COLUMNS,
+    "dvp_df": DVP_COLUMNS,
+    "trace_df": TRACE_COLUMNS,
+    "gap_df": GAP_COLUMNS,
+    "lessons_df": LESSON_COLUMNS,
+    "retrieved_sources_df": RETRIEVED_SOURCES_COLUMNS,
+}
+
+
+def saved_work_bytes() -> bytes:
+    return saved_work.dump(
+        component_inputs(),
+        st.session_state.draft_inputs,
+        st.session_state.demo_gap_mode,
+        {name: st.session_state[name] for name in SAVED_TABLES},
+        [] if RAG_IMPORT_ERROR else get_rag_store().export_chunks(),
+    )
+
+
+def saved_work_file_name() -> str:
+    part = re.sub(r"[^a-z0-9]+", "_", export_inputs()["component_name"].lower()).strip("_")
+    return f"dfmea_{part[:60] or 'work'}_{date.today().isoformat()}.json"
+
+
+def open_saved_work(uploader_key: str) -> None:
+    """Replace this visitor's session with a saved file; a bad file changes nothing."""
+    upload = st.session_state.get(uploader_key)
+    if upload is None:
+        return
+    try:
+        work = saved_work.load(upload.getvalue(), COMPONENT_FIELDS, SAVED_TABLES)
+    except saved_work.SavedWorkError as exc:
+        st.session_state.saved_work_message = ("error", f"{exc} Your current work was not changed.")
+        return
+    if not RAG_IMPORT_ERROR:
+        store = VectorStore()
+        store.add_chunks(work.chunks)
+        st.session_state["rag_store"] = store
+    for field, value in work.inputs.items():
+        st.session_state[field] = value
+    for name, table in work.tables.items():
+        st.session_state[name] = table
+    st.session_state.draft_inputs = work.draft_inputs
+    st.session_state.demo_gap_mode = work.demo_gap_mode
+    st.session_state.last_generated = work.draft_inputs is not None
+    st.session_state.llm_notes = []
+    st.session_state.rag_error = ""
+    st.session_state.saved_work_nonce += 1
+    st.session_state.saved_work_message = (
+        "success",
+        f"Opened {item_name(export_inputs())}, saved {work.saved_at}: "
+        f"{len(work.tables['dfmea_df'])} DFMEA rows and {len(work.tables['dvp_df'])} tests.",
+    )
+
+
+def render_saved_work() -> None:
+    st.divider()
+    st.subheader("Save your work")
+    st.caption("Refreshing or closing this page clears your drafts and uploads. Save a file to pick up where you left off.")
+    data = saved_work_bytes()
+    saved = st.download_button(
+        "Save work to a file",
+        data,
+        saved_work_file_name(),
+        "application/json",
+        width="stretch",
+        help="Includes your inputs, edited tables, and the text of documents in your knowledge base.",
+    )
+    # The browser downloads what the previous run offered, which can miss a field still being typed in.
+    contents = saved_work.fingerprint(data)
+    if saved and contents != st.session_state.get("offered_work"):
+        st.warning("Your last change was still being entered and is not in that file. Please save again.")
+    st.session_state["offered_work"] = contents
+    uploader_key = f"saved_work_{st.session_state.saved_work_nonce}"
+    upload = st.file_uploader("Reopen saved work", type=["json"], key=uploader_key)
+    if upload is not None:
+        st.caption("Opening this file replaces everything on the page.")
+        st.button("Open this file", on_click=open_saved_work, args=(uploader_key,), width="stretch")
+    if st.session_state.saved_work_message:
+        level, text = st.session_state.saved_work_message
+        st.session_state.saved_work_message = None
+        getattr(st, level)(text)
+
+
 def main() -> None:
     st.set_page_config(page_title=APP_TITLE, page_icon="🚙", layout="wide")
     init_state()
@@ -4440,6 +4549,9 @@ def main() -> None:
         render_export()
     with stale_warning:
         render_stale_draft_warning()
+    # Drawn last so the saved file includes edits made during this run.
+    with st.sidebar:
+        render_saved_work()
 
 
 if __name__ == "__main__":
