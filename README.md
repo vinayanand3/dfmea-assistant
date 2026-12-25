@@ -16,7 +16,7 @@ DFMEA and validation planning often require engineers to search fragmented histo
 
 1. describe a BIW component;
 2. retrieve relevant historical records, standards, and lessons learned;
-3. generate structured DFMEA and DVP&R drafts from explicit domain rules;
+3. generate structured DFMEA and DVP&R drafts from explicit domain rules, shaped by prior records for the same or a related part;
 4. attach row-level source evidence or label the row as a rules-based fallback;
 5. check risk-to-test coverage and highlight gaps;
 6. require engineer review before export or use.
@@ -126,7 +126,7 @@ Copy `.env.example` to `.env`, set `RAG_LLM_PROVIDER=anthropic` or `openai`, add
 |---|---|
 | `app.py` | Streamlit interface and workflow orchestration |
 | `rag/` | loaders, embeddings, storage, retrieval, prompting, and optional LLM integration |
-| `logic/` | deterministic engineering generation and export logic |
+| `logic/` | input triggers, joint and material rules, and drafting from prior records |
 | `evaluation/` | 30-question benchmark, corpus, evaluator, and measured results |
 | `tests/` | unit, integration, evaluation, and end-to-end export tests |
 | `examples/parts/` | synthetic component examples |

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from dataclasses import dataclass
 from datetime import date
 from io import BytesIO
@@ -16,6 +17,10 @@ from openpyxl.formatting.rule import ColorScaleRule
 from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.worksheet.datavalidation import DataValidation
 from openpyxl.utils import get_column_letter
+
+from logic import history
+from logic.part_rules import TEST_BY_FAILURE_MODE, triggered_rules
+from logic.triggers import crash_load_cases, find_trigger
 
 
 APP_TITLE = "BIW DFMEA-DVP&R AI Assistant"
@@ -141,6 +146,7 @@ DFMEA_COLUMNS = [
     "Closure Evidence",
     "Closure Notes",
     "Notes / Rationale",
+    "Draft Basis",
     "AI Suggestion ID",
     "AI Confidence Score",
     "Source Type",
@@ -202,6 +208,7 @@ DVP_COLUMNS = [
     "Responsible Team",
     "Test Owner",
     "Notes",
+    "Draft Basis",
     "AI Suggestion ID",
     "AI Confidence Score",
     "Source Type",
@@ -375,10 +382,14 @@ RISK_CATEGORIES = [
 @dataclass(frozen=True)
 class RuleContext:
     inputs: dict[str, str]
-    text: str
+
+    def trigger(self, terms: list[str]) -> str:
+        """Return which input raised one of the terms, or '' if none did."""
+        fields = {key: value for key, value in self.inputs.items() if key not in DOCUMENT_FIELDS}
+        return find_trigger(fields, terms)
 
     def has_any(self, terms: list[str]) -> bool:
-        return any(term.lower() in self.text for term in terms)
+        return bool(self.trigger(terms))
 
 
 def empty_df(columns: list[str]) -> pd.DataFrame:
@@ -415,6 +426,7 @@ try:
         MIN_SIMILARITY,
         best_match_for_row,
         citation_label,
+        match_for_chunk,
         ranked_search,
         retrieve_groups,
     )
@@ -514,28 +526,12 @@ def _append_change_log(existing: Any, event: str) -> str:
     return " | ".join(entries)
 
 
-def _component_family(value: Any) -> str:
-    text = str(value or "").lower().replace("_", " ").replace("-", " ")
-    families = (
-        "front rail", "rear rail", "roof rail", "rear floor", "front floor",
-        "shock tower", "b pillar", "a pillar", "c pillar", "rocker",
-        "underbody", "crossmember", "wheelhouse",
-    )
-    normalized = " ".join(text.split())
-    for family in families:
-        if family in normalized:
-            return family
-    return normalized
-
-
 def _source_match_type(item: Any, source_component: Any) -> str:
-    item_family = _component_family(item)
-    source_family = _component_family(source_component)
-    if not item_family:
+    if not str(item or "").strip():
         return "Current component unspecified"
-    if not source_family:
+    if not str(source_component or "").strip():
         return "Source component unspecified"
-    if item_family and item_family == source_family:
+    if history.same_part_family(item, source_component):
         return "Same component family"
     return "Cross-component analog"
 
@@ -566,6 +562,9 @@ def _mark_frame_as_rag_fallback(df: pd.DataFrame) -> pd.DataFrame:
         df["Source Evidence"] = RAG_FALLBACK_LABEL
     if "Source Type" in df.columns:
         df["Source Type"] = "Rules-based draft"
+        if "Draft Basis" in df.columns:
+            from_prior = df["Draft Basis"].isin([history.SAME_PART, history.OTHER_PART])
+            df.loc[from_prior, "Source Type"] = "Prior record (no longer indexed)"
     if "Citation Count" in df.columns:
         df["Citation Count"] = 0
     if "AI Confidence Score" in df.columns:
@@ -595,7 +594,12 @@ def _ground_frame(
     df = df.copy()
     for idx, row in df.iterrows():
         row_text = " ".join(str(row.get(col, "")) for col in text_columns)
-        match = best_match_for_row(store, row_text, document_type)
+        pinned = str(row.get("Draft Basis", "")) in history.PINNED_BASES
+        if pinned:
+            # The row was drafted from this record, so cite it rather than a closer-sounding one.
+            match = match_for_chunk(store, row_text, document_type, str(row.get("Source Chunk ID", "")))
+        else:
+            match = best_match_for_row(store, row_text, document_type)
         if match is None:
             fallback = _mark_frame_as_rag_fallback(df.loc[[idx]])
             for column in fallback.columns:
@@ -608,7 +612,7 @@ def _ground_frame(
         if "Future RAG Citation" in df.columns:
             df.at[idx, "Future RAG Citation"] = citation_label(match)
         if "Source Type" in df.columns:
-            df.at[idx, "Source Type"] = "RAG Retrieved (rules draft)"
+            df.at[idx, "Source Type"] = "Prior record" if pinned and row["Draft Basis"] != history.RULES_WITH_PRIOR else "RAG Retrieved (rules draft)"
         if "Source Strength" in df.columns:
             df.at[idx, "Source Strength"] = meta.get("source_strength", "Unknown")
         if "Citation Count" in df.columns:
@@ -1067,8 +1071,7 @@ def generation_settings() -> dict[str, Any]:
 
 
 def make_context(inputs: dict[str, str]) -> RuleContext:
-    text = " ".join(str(value).lower() for value in inputs.values())
-    return RuleContext(inputs=inputs, text=text)
+    return RuleContext(inputs=inputs)
 
 
 def item_name(inputs: dict[str, str]) -> str:
@@ -1313,8 +1316,9 @@ def dfmea_row(
     action: str,
     owner: str,
     rationale: str,
+    category: str = "",
 ) -> dict[str, Any]:
-    category = risk_category_for_failure(failure_mode)
+    category = category or risk_category_for_failure(failure_mode)
     initial_rpn = rpn(severity, occurrence, detection)
     revised_severity, revised_occurrence, revised_detection = revised_ratings(severity, occurrence, detection)
     revised_rpn = rpn(revised_severity, revised_occurrence, revised_detection)
@@ -1369,6 +1373,7 @@ def dfmea_row(
         "Closure Evidence": "",
         "Closure Notes": "Open action: closure evidence has not been supplied",
         "Notes / Rationale": rationale,
+        "Draft Basis": history.RULES_ONLY,
         "AI Suggestion ID": "",
         "AI Confidence Score": confidence,
         "Source Type": source_type,
@@ -1414,7 +1419,73 @@ def finalize_dfmea(rows: list[dict[str, Any]]) -> pd.DataFrame:
     return pd.DataFrame(rows, columns=DFMEA_COLUMNS)
 
 
-def generate_dfmea(inputs: dict[str, str]) -> pd.DataFrame:
+CRASH_CASE_UNKNOWN = "load case to confirm"
+
+
+def _prior_row(
+    inputs: dict[str, str],
+    record: dict[str, Any],
+    basis: str,
+    owner: str = "",
+    traits: list[str] | None = None,
+) -> dict[str, Any]:
+    """Draft one row from a prior failure, worded as experience to confirm on this part."""
+    category = record["category"] if record["category"] in RISK_CATEGORIES else ""
+    reason = f"Raised because both parts share: {', '.join(traits)}. " if traits else ""
+    row = dfmea_row(
+        inputs,
+        record["failure_mode"],
+        record["effect"],
+        record["severity"],
+        record["cause"],
+        record["occurrence"],
+        record["prevention"] or "Engineer to define prevention control",
+        record["detection_control"] or "Engineer to define detection control",
+        record["detection"],
+        f"Check whether the {record['component']} action applies here: {record['action']}",
+        owner or "BIW",
+        f"{reason}Failure, cause, controls and ratings come from {record['component']}, before its action. "
+        "Re-rate them for this part.",
+        category=category,
+    )
+    row.update(
+        {
+            "Draft Basis": basis,
+            "Source Chunk ID": record["chunk_id"],
+            "Change Log": f"Initial draft taken from a prior record for {record['component']}.",
+        }
+    )
+    return row
+
+
+def apply_prior_failures(
+    inputs: dict[str, str],
+    rows: list[dict[str, Any]],
+    records: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Shape rule rows with prior failures and add prior failures the rules missed."""
+    plan = history.plan_history(inputs, [row["Potential Failure Mode"] for row in rows], records)
+    shaped = []
+    for row in rows:
+        mode = row["Potential Failure Mode"]
+        if record := plan["replace"].get(mode):
+            row = _prior_row(inputs, record, history.SAME_PART, owner=row["Responsible Team"])
+        elif record := plan["support"].get(mode):
+            part = record["component"]
+            row["Potential Cause / Mechanism"] += f". Prior cause on {part}: {record['cause']}"
+            row["Recommended Action"] += f". Prior action on {part}, to check for this part: {record['action']}"
+            row["Draft Basis"] = history.RULES_WITH_PRIOR
+            row["Source Chunk ID"] = record["chunk_id"]
+        shaped.append(row)
+    shaped += [_prior_row(inputs, item["record"], item["basis"], traits=item["traits"]) for item in plan["add"]]
+    return shaped
+
+
+def generate_dfmea(
+    inputs: dict[str, str],
+    prior_failures: list[dict[str, Any]] | None = None,
+) -> pd.DataFrame:
+    """Draft from the rules, then let matching prior failures shape or extend the rows."""
     ctx = make_context(inputs)
     rows: list[dict[str, Any]] = []
 
@@ -1435,7 +1506,7 @@ def generate_dfmea(inputs: dict[str, str]) -> pd.DataFrame:
         )
     )
 
-    if ctx.has_any(["fatigue", "durability", "road load", "torsional"]):
+    if trigger := ctx.trigger(["fatigue", "durability", "road load", "torsional"]):
         rows.append(
             dfmea_row(
                 inputs,
@@ -1449,11 +1520,11 @@ def generate_dfmea(inputs: dict[str, str]) -> pd.DataFrame:
                 5,
                 "Review local radius, gauge, bead strategy, and stress concentration",
                 "BIW / CAE",
-                "Triggered by durability, fatigue, or torsional load concerns.",
+                f"Triggered by {trigger}.",
             )
         )
 
-    if ctx.has_any(["spot weld", "spotweld", "weld"]):
+    if trigger := ctx.trigger(["spot weld", "spotweld", "weld"]):
         rows.append(
             dfmea_row(
                 inputs,
@@ -1467,7 +1538,7 @@ def generate_dfmea(inputs: dict[str, str]) -> pd.DataFrame:
                 4,
                 "Review weld pitch, flange width, joint load path, and local stiffness",
                 "BIW / CAE / Validation",
-                "Triggered by welded joining strategy and durability-sensitive BIW joints.",
+                f"Triggered by {trigger}.",
             )
         )
         rows.append(
@@ -1483,11 +1554,11 @@ def generate_dfmea(inputs: dict[str, str]) -> pd.DataFrame:
                 4,
                 "Review weld gun access, nugget size, shunting risk, and process controls",
                 "BIW / Manufacturing / Quality",
-                "Separated from weld fatigue so validation recommendations stay focused.",
+                f"Separated from weld fatigue so validation recommendations stay focused. Triggered by {trigger}.",
             )
         )
 
-    if ctx.has_any(["adhesive", "bond"]):
+    if trigger := ctx.trigger(["adhesive", "bond"]):
         rows.append(
             dfmea_row(
                 inputs,
@@ -1501,11 +1572,11 @@ def generate_dfmea(inputs: dict[str, str]) -> pd.DataFrame:
                 5,
                 "Review adhesive bead path, bond gap, surface prep, and cure process controls",
                 "BIW / Materials / Manufacturing",
-                "Triggered by structural adhesive or bonded interface.",
+                f"Triggered by {trigger}.",
             )
         )
 
-    if ctx.has_any(["corrosion", "underbody", "water", "salt", "flange", "overlap", "splash"]):
+    if trigger := ctx.trigger(["corrosion", "underbody", "water", "salt", "flange", "overlap", "splash"]):
         rows.append(
             dfmea_row(
                 inputs,
@@ -1519,7 +1590,7 @@ def generate_dfmea(inputs: dict[str, str]) -> pd.DataFrame:
                 5,
                 "Add drain path, improve sealer path, review e-coat access, and avoid water traps",
                 "Materials / Corrosion / BIW",
-                "Triggered by corrosion exposure, underbody area, or overlapped flanges.",
+                f"Triggered by {trigger}.",
             )
         )
         rows.append(
@@ -1535,15 +1606,17 @@ def generate_dfmea(inputs: dict[str, str]) -> pd.DataFrame:
                 6,
                 "Review drain holes, venting, section openness, and flange geometry",
                 "Materials / Corrosion",
-                "Coverage risk is common in closed or partially closed BIW sections.",
+                f"Coverage risk is common in closed or partially closed BIW sections. Triggered by {trigger}.",
             )
         )
 
-    if ctx.has_any(["crash", "impact", "load path", "load-path", "rear impact", "front impact", "roof crush"]):
+    if trigger := ctx.trigger(["crash", "impact", "load path", "load-path", "rear impact", "front impact", "roof crush"]):
+        cases = crash_load_cases(inputs)
+        crash_case = ", ".join(cases) if cases else CRASH_CASE_UNKNOWN
         rows.append(
             dfmea_row(
                 inputs,
-                "Crash load-path deformation or instability",
+                f"Crash load-path deformation or instability ({crash_case})",
                 "Reduced crash energy management or unintended load transfer",
                 10,
                 "Section instability, weak reinforcement continuity, poor joint layout, or local buckling",
@@ -1553,11 +1626,15 @@ def generate_dfmea(inputs: dict[str, str]) -> pd.DataFrame:
                 4,
                 "Add CAE correlation and physical crash validation to confirm load-path behavior",
                 "BIW / Safety / CAE",
-                "Triggered by crash, impact, or roof crush load cases.",
+                (
+                    f"Triggered by {trigger}."
+                    if cases
+                    else f"Triggered by {trigger}, but no crash load case is stated. Confirm whether crash applies."
+                ),
             )
         )
 
-    if ctx.has_any(["n vh", "nvh", "buzz", "squeak", "rattle", "stiffness", "modal"]):
+    if trigger := ctx.trigger(["n vh", "nvh", "buzz", "squeak", "rattle", "stiffness", "modal"]):
         rows.append(
             dfmea_row(
                 inputs,
@@ -1571,11 +1648,11 @@ def generate_dfmea(inputs: dict[str, str]) -> pd.DataFrame:
                 5,
                 "Review local stiffness, bead strategy, attachment points, and resonance risk",
                 "BIW / NVH",
-                "Triggered by NVH, stiffness, or vibration concerns.",
+                f"Triggered by {trigger}.",
             )
         )
 
-    if ctx.has_any(["forming", "stamp", "stamped", "wrinkle", "wrinkling", "thinning", "split"]):
+    if trigger := ctx.trigger(["forming", "stamp", "stamped", "wrinkle", "wrinkling", "thinning", "split"]):
         rows.append(
             dfmea_row(
                 inputs,
@@ -1589,11 +1666,11 @@ def generate_dfmea(inputs: dict[str, str]) -> pd.DataFrame:
                 5,
                 "Review draw strategy, radius, bead placement, trim line, and local thinning",
                 "Stamping / Manufacturing / BIW",
-                "Triggered by stamped sheet metal manufacturing process.",
+                f"Triggered by {trigger}.",
             )
         )
 
-    if ctx.has_any(["bracket", "mount", "fastener", "bolt"]):
+    if trigger := ctx.trigger(["bracket", "mount", "fastener", "bolt"]):
         rows.append(
             dfmea_row(
                 inputs,
@@ -1607,11 +1684,11 @@ def generate_dfmea(inputs: dict[str, str]) -> pd.DataFrame:
                 5,
                 "Review edge distance, washer strategy, local gauge, embossments, and reinforcement need",
                 "BIW / Validation / Manufacturing",
-                "Triggered by bracket, mount, or fastener interface.",
+                f"Triggered by {trigger}.",
             )
         )
 
-    if ctx.has_any(["service", "serviceability"]):
+    if trigger := ctx.trigger(["service", "serviceability"]):
         rows.append(
             dfmea_row(
                 inputs,
@@ -1625,11 +1702,31 @@ def generate_dfmea(inputs: dict[str, str]) -> pd.DataFrame:
                 5,
                 "Review service tool access, fastener approach, and removal sequence",
                 "BIW / Service / Manufacturing",
-                "Triggered by serviceability concern.",
+                f"Triggered by {trigger}.",
             )
         )
 
-    return finalize_dfmea(rows)
+    for rule, sources in triggered_rules(ctx.trigger):
+        severity, occurrence, detection = rule["ratings"]
+        rows.append(
+            dfmea_row(
+                inputs,
+                rule["failure_mode"],
+                rule["effect"],
+                severity,
+                rule["cause"],
+                occurrence,
+                rule["prevention"],
+                rule["detection_control"],
+                detection,
+                rule["action"],
+                rule["owner"],
+                f"Triggered by {sources}.",
+                category=rule["category"],
+            )
+        )
+
+    return finalize_dfmea(apply_prior_failures(inputs, rows, prior_failures or []))
 
 
 def generate_p_diagram(inputs: dict[str, str]) -> pd.DataFrame:
@@ -1867,6 +1964,7 @@ def dvp_row(
         "Responsible Team": team,
         "Test Owner": "",
         "Notes": notes,
+        "Draft Basis": history.RULES_ONLY,
         "AI Suggestion ID": "",
         "AI Confidence Score": confidence,
         "Source Type": source_type,
@@ -1900,6 +1998,8 @@ def validation_rows_for_failure(row: pd.Series, settings: dict[str, Any] | None 
     mode = failure_mode.lower()
     category = str(row.get("Risk Category", ""))
     severity = int(row.get("Severity", 0) or 0)
+    named_case = re.search(r"\([^()]+\)$", failure_mode)
+    crash_case = f" {named_case.group(0)}" if named_case else ""
     rows: list[dict[str, Any]] = []
 
     def add(
@@ -1928,11 +2028,22 @@ def validation_rows_for_failure(row: pd.Series, settings: dict[str, Any] | None 
             )
         )
 
+    if part_test := TEST_BY_FAILURE_MODE.get(failure_mode):
+        add(
+            part_test["test"],
+            part_test["validation_type"],
+            part_test["objective"],
+            part_test["criteria"],
+            part_test["team"],
+            "Specific to this joint or material.",
+        )
+        return rows
+
     if "crash" in mode or "load-path" in mode or "load path" in mode or category == "Crash / Safety" or (
         severity >= 9 and any(term in mode for term in ["crash", "load path", "load-path", "deformation"])
     ):
         add(
-            "Front crash load-path CAE correlation and physical crash validation",
+            f"Crash load-path CAE correlation and physical crash validation{crash_case}",
             "CAE + Physical",
             "Confirm BIW reinforcement supports intended crash energy management",
             "Meets crash pulse, intrusion, deformation mode, and load-path targets",
@@ -2004,7 +2115,7 @@ def validation_rows_for_failure(row: pd.Series, settings: dict[str, Any] | None 
             "Include surface prep and cure process assumptions.",
         )
 
-    if "corrosion" in mode or "e-coat" in mode or "flange" in mode:
+    if "corrosion" in mode or "e-coat" in mode or ("flange" in mode and category == "Corrosion"):
         add(
             "Corrosion cycle test",
             "Environmental",
@@ -2120,13 +2231,60 @@ def validation_rows_for_failure(row: pd.Series, settings: dict[str, Any] | None 
     return rows
 
 
-def generate_dvp(dfmea_df: pd.DataFrame, settings: dict[str, Any] | None = None) -> pd.DataFrame:
+def prior_validation_rows(row: pd.Series, tests: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Draft validation from the tests that covered the same prior failure."""
+    drafted = []
+    for test in tests:
+        planned = dvp_row(
+            row,
+            test["test"],
+            test["validation_type"] or "Physical",
+            test["objective"] or "Confirm the prior failure does not occur on this part",
+            f"Prior program criterion, to confirm for this part: {test['criteria'] or 'not recorded'}",
+            test["team"] or "BIW / Validation",
+            f"Reused from the prior test for '{test['linked_failure_mode']}'.",
+        )
+        planned.update(
+            {
+                "Draft Basis": row["Draft Basis"],
+                "Source Chunk ID": test["chunk_id"],
+                "Change Log": "Initial validation recommendation taken from a prior test record.",
+            }
+        )
+        if test["validation_level"]:
+            planned["Validation Level"] = test["validation_level"]
+        if test["standard"]:
+            planned["Test Standard Reference"] = f"{test['standard']} (from prior record)"
+        drafted.append(planned)
+    return drafted
+
+
+def _covers_cae_and_physical(rows: list[dict[str, Any]]) -> bool:
+    text = " ".join(f"{row['Validation Type']} {row['Recommended Validation Test']}" for row in rows).lower()
+    return "cae" in text and "physical" in text
+
+
+def generate_dvp(
+    dfmea_df: pd.DataFrame,
+    settings: dict[str, Any] | None = None,
+    prior_failures: list[dict[str, Any]] | None = None,
+    prior_tests: list[dict[str, Any]] | None = None,
+) -> pd.DataFrame:
+    """Draft tests from prior records where they exist, and from the rules otherwise."""
     rows: list[dict[str, Any]] = []
     if dfmea_df.empty:
         return empty_df(DVP_COLUMNS)
 
+    failures_by_chunk = {record["chunk_id"]: record for record in prior_failures or []}
     for _, row in dfmea_df.iterrows():
-        rows.extend(validation_rows_for_failure(row, settings))
+        reused: list[dict[str, Any]] = []
+        failure = failures_by_chunk.get(str(row.get("Source Chunk ID", "")))
+        if failure and row.get("Draft Basis") in (history.SAME_PART, history.OTHER_PART):
+            reused = prior_validation_rows(row, history.tests_for_failure(failure, prior_tests or [], prior_failures or []))
+        rows.extend(reused)
+        # High-severity risks still need both CAE and physical proof, so the rules fill that in.
+        if not reused or (int(row.get("Severity", 0) or 0) >= 8 and not _covers_cae_and_physical(reused)):
+            rows.extend(validation_rows_for_failure(row, settings))
 
     used_ids = {str(row.get("Test ID", "")).strip() for row in rows if str(row.get("Test ID", "")).strip()}
     next_id = 1
@@ -2593,6 +2751,17 @@ def generate_lessons(dfmea_df: pd.DataFrame) -> pd.DataFrame:
     return pd.DataFrame(rows, columns=LESSON_COLUMNS)
 
 
+def prior_records() -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Read prior failures and tests from the knowledge base; empty when it is unavailable."""
+    if RAG_IMPORT_ERROR:
+        return [], []
+    store = get_rag_store()
+    return (
+        history.failure_records(store.list_chunks("Historical DFMEA")),
+        history.validation_records(store.list_chunks("Historical DVP&R")),
+    )
+
+
 def ground_drafts_for_session(
     dfmea_df: pd.DataFrame,
     dvp_df: pd.DataFrame,
@@ -2618,8 +2787,9 @@ def ground_drafts_for_session(
 def generate_all() -> None:
     inputs = component_inputs()
     settings = generation_settings()
-    dfmea_df = generate_dfmea(inputs)
-    dvp_df = generate_dvp(dfmea_df, settings)
+    failures, tests = prior_records()
+    dfmea_df = generate_dfmea(inputs, failures)
+    dvp_df = generate_dvp(dfmea_df, settings, failures, tests)
     trace_df = generate_traceability(dfmea_df, dvp_df)
     gap_df = generate_gap_analysis(trace_df)
     lessons_df = generate_lessons(dfmea_df)
@@ -4008,7 +4178,7 @@ def render_dfmea() -> None:
     )
     if st.button("Generate DFMEA"):
         inputs = component_inputs()
-        dfmea_df = generate_dfmea(inputs)
+        dfmea_df = generate_dfmea(inputs, prior_records()[0])
         dvp_df = empty_df(DVP_COLUMNS)
         lessons_df = generate_lessons(dfmea_df)
         dfmea_df, dvp_df, lessons_df, _ = ground_drafts_for_session(
@@ -4024,6 +4194,9 @@ def render_dfmea() -> None:
             st.error(f"DFMEA generated, but {st.session_state.rag_error}")
         else:
             st.success("DFMEA generated with category-specific functions, requirements, and RAG evidence. Generate DVP&R next.")
+    if not st.session_state.dfmea_df.empty:
+        counts = st.session_state.dfmea_df["Draft Basis"].value_counts()
+        st.caption("Where these rows came from: " + "; ".join(f"{basis} ({count})" for basis, count in counts.items()))
     st.session_state.dfmea_df = st.data_editor(
         st.session_state.dfmea_df,
         num_rows="dynamic",
@@ -4066,13 +4239,14 @@ def render_dvp() -> None:
     st.subheader("DVP&R")
     st.caption("Expanded validation plan with test IDs, validation level, build phase, status, results, and evidence tracking.")
     if st.button("Generate DVP&R"):
+        failures, tests = prior_records()
         if st.session_state.dfmea_df.empty:
             inputs = component_inputs()
-            st.session_state.dfmea_df = generate_dfmea(inputs)
+            st.session_state.dfmea_df = generate_dfmea(inputs, failures)
             st.session_state.draft_inputs = inputs
         else:
             inputs = export_inputs()
-        dvp_df = generate_dvp(st.session_state.dfmea_df, generation_settings())
+        dvp_df = generate_dvp(st.session_state.dfmea_df, generation_settings(), failures, tests)
         lessons_df = (
             st.session_state.lessons_df
             if not st.session_state.lessons_df.empty
