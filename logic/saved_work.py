@@ -166,7 +166,7 @@ def _chunk(value: Any) -> dict[str, Any]:
         "chunk_id": chunk["chunk_id"],
         "chunk_text": chunk["chunk_text"],
         "metadata": {
-            key: item if type(item) is int else _text(item, "knowledge base") or ""
+            key: item if key == "row_number" and type(item) is int else _text(item, "knowledge base") or ""
             for key, item in metadata.items()
         },
     }

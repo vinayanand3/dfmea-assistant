@@ -255,3 +255,15 @@ def test_consecutive_edits_are_all_kept(drafted, session, monkeypatch):
     row = starts[-1][1].iloc[0]
     assert row["Severity"] == 1 and row["RPN"] == row["Occurrence"] * row["Detection"]
     assert row["Potential Cause / Mechanism"] == "one"
+
+
+def test_unexpected_numbers_in_document_details_do_not_break_the_knowledge_base(drafted, session):
+    def number_everything(payload):
+        metadata = payload["knowledge_base"][0]["metadata"]
+        metadata.update({key: 5 for key in metadata})
+
+    session["upload"] = _Upload(_broken(_save(drafted), number_everything))
+    app.open_saved_work("upload")
+    assert session["saved_work_message"][0] == "success"
+    session["rag_store"].get_collection_stats()
+    assert session["rag_store"].export_chunks()[0]["metadata"]["row_number"] == 5
