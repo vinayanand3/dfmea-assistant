@@ -349,8 +349,8 @@ def test_app_generation_has_source_fields_and_gap_analysis(tmp_path):
     assert recalculated.iloc[0]["RPN"] == 160
     assert recalculated.iloc[0]["Revised RPN"] == 48
     assert recalculated.iloc[0]["RPN Reduction %"] == pytest.approx(0.7)
-    assert recalculated.iloc[0]["Action Priority"] == "High"
-    assert recalculated.iloc[0]["AP (AIAG-VDA)"] == "H"
+    assert recalculated.iloc[0]["Action Priority"] == "Medium"
+    assert recalculated.iloc[0]["AP (AIAG-VDA)"] == "M"
     assert recalculated.iloc[0]["Current Risk Level"] == "High"
     assert recalculated.iloc[0]["Projected Residual Risk Level"] == "Low"
 
